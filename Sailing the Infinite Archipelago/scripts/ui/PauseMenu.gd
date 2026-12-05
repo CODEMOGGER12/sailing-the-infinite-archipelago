@@ -62,6 +62,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	# The title screen (and its settings page) handles its own Esc.
 	if not _open and not get_tree().get_nodes_in_group("title_screen").is_empty():
 		return
+	# A story card takes its own Esc.
+	if not _open and not get_tree().get_nodes_in_group("story_card").is_empty():
+		return
 	get_viewport().set_input_as_handled()
 	if not _open:
 		open()

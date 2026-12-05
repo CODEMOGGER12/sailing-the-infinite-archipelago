@@ -42,6 +42,8 @@ static var time_of_day := FIRST_HOUR
 static var discoveries: Array[Dictionary] = []
 ## World x/z of the path sailed, one point per TRACK_STEP metres.
 static var track := PackedVector2Array()
+## The letter's voyage (see Story): stage, route cells, flags and drift found.
+static var story := {}
 
 static var _loaded := false
 
@@ -70,6 +72,8 @@ static func ensure_loaded() -> void:
 		if entry is Dictionary:
 			discoveries.append(entry)
 	track.clear()
+	var tale: Variant = data.get("story", {})
+	story = tale if tale is Dictionary else {}
 	var flat: Array = data.get("track", [])
 	for i in range(0, flat.size() - 1, 2):
 		track.append(Vector2(float(flat[i]), float(flat[i + 1])))
@@ -93,6 +97,7 @@ static func save() -> void:
 		"time_of_day": snappedf(time_of_day, 0.001),
 		"discoveries": discoveries,
 		"track": flat,
+		"story": story,
 	}
 	var file := FileAccess.open(PATH, FileAccess.WRITE)
 	if file:
@@ -122,6 +127,7 @@ static func start_new() -> void:
 	time_of_day = FIRST_HOUR
 	discoveries.clear()
 	track.clear()
+	story = {}
 
 
 ## Copies the boat's live state in (call before save()).

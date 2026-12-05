@@ -70,7 +70,7 @@ const PROP_TILE := 128.0
 ## Without threads, how much of each frame island building may take, in total.
 const SLICE_USEC := 5000
 
-const FOLIAGE_KINDS: Array[StringName] = [&"broadleaf", &"pine", &"palm", &"grass"]
+const FOLIAGE_KINDS: Array[StringName] = [&"broadleaf", &"pine", &"palm", &"grass", &"blossom"]
 
 @export var island_seed := 1
 @export_range(10.0, 120.0) var radius := 40.0
@@ -90,6 +90,12 @@ var massive := false
 var landmarks: Array = []
 ## A massive island's quays and landings: [{name, kind, xform, berths: [Vector3], yaw}], local.
 var docks: Array = []
+## Which of the letter's stops this island is (Story), or -1 for any other island.
+var story := -1
+## For a story island: which way (local x/z, unit) its quay or pier faces.
+var story_facing := Vector2.ZERO
+## For a story island: local points its StoryKeeper needs (lamp, float, rower).
+var story_marks := {}
 ## What the chart shows of a great island, in local x/z: {rivers: [PackedVector2Array],
 ## lake: Vector3(x, z, radius), village: Vector2, lighthouse: Vector2}. Empty for small islands.
 var features := {}
@@ -154,6 +160,8 @@ func generate() -> void:
 		"cell": cell_size,
 		"great": great,
 		"massive": massive,
+		"story": story,
+		"facing": story_facing,
 	}
 	if OS.has_feature("threads"):
 		_task_id = WorkerThreadPool.add_task(_build.bind(params), false, "Island %d" % island_seed)
@@ -200,6 +208,8 @@ func _build(params: Dictionary) -> void:
 	var peak: float = params["peak"]
 	var is_great: bool = params["great"]
 	var is_massive: bool = params["massive"]
+	var stop: int = params["story"]
+	var spec: Dictionary = Story.STOPS[stop] if stop >= 0 else {}
 	# Great and massive islands share the rules for rivers, colliders and clearings.
 	var big := is_great or is_massive
 	var extent := r * EXTENT_FACTOR
@@ -246,7 +256,11 @@ func _build(params: Dictionary) -> void:
 			elif is_great:
 				heights[j * (n + 1) + i] = _great_height(x, z, r, peak, shape, ridges)
 			else:
-				heights[j * (n + 1) + i] = _terrain_height(x, z, r, peak, shape, detail)
+				var h := _terrain_height(x, z, r, peak, shape, detail)
+				# A story island's top is levelled off for its houses and orchard.
+				if stop >= 0 and h > float(spec["plateau"]):
+					h = float(spec["plateau"]) + (h - float(spec["plateau"])) * 0.08
+				heights[j * (n + 1) + i] = h
 
 	# Great islands: rivers and a lake cut into the land; `bed` marks the river beds
 	# (1; 2 under a massive island's navigable rivers and sound).
@@ -336,6 +350,8 @@ func _build(params: Dictionary) -> void:
 		settled = _settle(heights, n, step, extent, r, seed_value, waters, props, lights)
 	elif is_massive:
 		settled = MassiveIsland.settle(heights, n, step, extent, r, seed_value, waters, props, lights)
+	elif stop >= 0:
+		settled = StoryPieces.settle(stop, heights, n, step, extent, r, seed_value, params["facing"], props, lights)
 	var keep_clear := _clear_grid(settled.get("clear", []))
 	# Docks stand solid, so the boat comes up against them rather than through.
 	for dock: Dictionary in settled.get("docks", []):
@@ -348,7 +364,7 @@ func _build(params: Dictionary) -> void:
 		spacing = MassiveIsland.PROP_SPACING
 	var cells := int(2.0 * extent / spacing)
 	# A massive island is wooded country: denser trees, and pines further down its hills.
-	var lush := 2.6 if is_massive else 1.0
+	var lush := 2.6 if is_massive else (float(spec["trees"]) if stop >= 0 else 1.0)
 	var tree_line := peak * (0.3 if is_massive else 0.5)
 	for gz in cells:
 		await _breathe()
@@ -360,7 +376,7 @@ func _build(params: Dictionary) -> void:
 			var up := Vector3(s.y, s.z, s.w)
 			if y < -1.2:
 				continue
-			if big and _kept_clear(x, z, n, step, extent, bed, keep_clear, waters):
+			if (big or stop >= 0) and _kept_clear(x, z, n, step, extent, bed, keep_clear, waters):
 				continue
 			var roll := rng.randf()
 			var pick := rng.randf()
@@ -383,7 +399,7 @@ func _build(params: Dictionary) -> void:
 				continue
 			if y > 2.0 and y < peak * 0.85 and up.y > 0.93:
 				ruin_spots.append(pos)
-			if y < 2.6 and roll < 0.012:
+			if y < 2.6 and roll < 0.012 * minf(lush, 1.0):
 				_add_prop(props, &"palm", pos, rng, 0.85, 1.25, 0.25, 0.12)
 			elif y > tree_line and woods > -0.15 and roll < 0.055 * lush:
 				_add_prop(props, &"pine", pos, rng, 0.8, 1.35, 0.15, 0.05)
@@ -396,7 +412,7 @@ func _build(params: Dictionary) -> void:
 
 	# Ruins: a broken gateway on a flat high spot, ringed by columns.
 	var ruin_xform := Transform3D()
-	var with_ruins := not ruin_spots.is_empty() and peak > 5.0 and rng.randf() < 0.45
+	var with_ruins := not ruin_spots.is_empty() and peak > 5.0 and rng.randf() < 0.45 and stop < 0
 	# A massive island's stones stand where MassiveIsland chose, within sight of a river.
 	if is_massive:
 		with_ruins = settled["ruins"] != null
@@ -423,7 +439,7 @@ func _build(params: Dictionary) -> void:
 				basis = basis.scaled(Vector3(1.0, rng.randf_range(0.35, 1.0), 1.0))
 			_push(props, &"column", Transform3D(basis, at), Color(1, 1, 1))
 
-	if not big:
+	if not big and stop < 0:
 		_place_beacon(heights, n, step, extent, peak, seed_value, props, lights)
 
 	await _breathe()
@@ -483,8 +499,12 @@ func _build(params: Dictionary) -> void:
 		"chart": chart,
 		"landmarks": waters.get("landmarks", []),
 		"docks": settled.get("docks", []),
+		"marks": settled.get("marks", {}),
 	}
 	_name_island(seed_value, r, props, with_ruins, is_great, is_massive, chart)
+	if stop >= 0:
+		_result["name"] = spec["name"]
+		_result["description"] = spec["about"]
 	_finish.call_deferred()
 
 
@@ -783,7 +803,7 @@ static func _kept_clear(x: float, z: float, n: int, step: float, extent: float, 
 	var j := clampi(roundi((z + extent) / step), 0, n)
 	if bed[j * (n + 1) + i] != 0:
 		return true
-	var lake: Dictionary = waters["lake"]
+	var lake: Dictionary = waters.get("lake", {})
 	if not lake.is_empty() and Vector2(x, z).distance_to(Vector2(lake["x"], lake["z"])) < float(lake["radius"]) + 2.0:
 		return true
 	for c: Vector3 in keep_clear.get(Vector2i(floori(x / CLEAR_GRID), floori(z / CLEAR_GRID)), []):
@@ -1053,6 +1073,7 @@ func _apply(data: Dictionary) -> void:
 	features = data["chart"]
 	landmarks = data["landmarks"]
 	docks = data["docks"]
+	story_marks = data["marks"]
 	_heights = data["heights"]
 	_grid_n = data["n"]
 	_grid_step = data["step"]

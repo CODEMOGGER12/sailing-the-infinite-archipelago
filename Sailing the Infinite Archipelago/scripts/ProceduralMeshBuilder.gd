@@ -75,7 +75,8 @@ const BERTH_OFFSET := 1.75
 ## Kinds accepted by prop_mesh().
 const PROP_KINDS: Array[StringName] = [&"broadleaf", &"pine", &"palm", &"rock_a", &"rock_b",
 	&"grass", &"column", &"ruin_arch", &"crate", &"barrel", &"cottage", &"cottage_glow",
-	&"beacon", &"beacon_glow", &"jetty", &"lighthouse", &"lighthouse_glow", &"dock", &"landing"]
+	&"beacon", &"beacon_glow", &"jetty", &"lighthouse", &"lighthouse_glow", &"dock", &"landing",
+	&"blossom", &"keeper", &"wren", &"pier_ruin"]
 ## Kinds drawn with a NightGlow material (they light up after dark) and how:
 ## [daytime level, night level, flicker].
 const GLOW_KINDS := {
@@ -518,6 +519,15 @@ static func prop_mesh(kind: StringName) -> ArrayMesh:
 			mesh = build_lighthouse_mesh()
 		&"lighthouse_glow":
 			mesh = build_lighthouse_lamp_mesh()
+		# The letter's voyage (Story): its orchard, its two people and the broken pier.
+		&"blossom":
+			mesh = StoryMeshes.build_blossom_tree_mesh()
+		&"keeper":
+			mesh = StoryMeshes.build_keeper_figure_mesh()
+		&"wren":
+			mesh = StoryMeshes.build_wren_figure_mesh()
+		&"pier_ruin":
+			mesh = StoryMeshes.build_ruined_pier_mesh()
 		_:
 			push_error("ProceduralMeshBuilder: unknown prop kind '%s'" % kind)
 			return null

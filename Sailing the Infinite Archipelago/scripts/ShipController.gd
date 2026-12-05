@@ -718,6 +718,8 @@ static func _ensure_input_actions() -> void:
 		&"throttle_up": [KEY_R],
 		&"throttle_down": [KEY_F],
 		&"moor": [KEY_SPACE],
+		&"horn": [KEY_B],
+		&"water": [KEY_G],
 	}
 	for action: StringName in bindings:
 		if InputMap.has_action(action):
