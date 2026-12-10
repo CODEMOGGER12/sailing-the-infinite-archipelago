@@ -3,10 +3,11 @@ extends Control
 ## Cozy sailing HUD, built entirely in code on top of a generated Theme.
 ##
 ## The sea is the screen, so the HUD stays small and low:
-##   Bottom left:   one instrument: a wind compass, speed in km/h, point of sail,
-##                  a trim hint, and a status row of tiny drawn gauges (sail hoist,
-##                  engine telegraph, trim). Hovering it slides up a drawer with the
-##                  full clickable sail / trim / engine controls.
+##   Bottom left:   the helm, on night-sea glass: a wind instrument (compass card,
+##                  close-hauled arcs, wind needle), speed in km/h, point of sail,
+##                  wind and heading, a coaching line, and a strip of drawn gauges
+##                  (sail hoist, engine telegraph, trim). Hovering it slides up a
+##                  drawer with the full sail / trim / engine controls.
 ##   Top centre:    toast stack (discoveries, wind shifts); slides in with TRANS_BACK
 ##   Bottom right:  control hints that tuck away into a chip (H toggles)
 ## While the player drags the camera to look around, the instrument and hints fade
@@ -40,6 +41,26 @@ const HAZE := Color(0.98, 0.82, 0.67)
 const INK_TEXT := Color(0.165, 0.114, 0.094, 0.92)
 const INK_FAINT := Color(0.165, 0.114, 0.094, 0.62)
 const EMBER := Color("9c4022")
+# -- The helm (the gauge and the controls drawer in play): night-sea glass lettered
+#    in bone, with the yacht's own signal colours. Code-flag yellow marks the live
+#    setting, the port running light means careful, the starboard light all is well.
+const HELM_GLASS := Color(0.047, 0.09, 0.141, 0.9)
+const HELM_SOLID := Color("0c1724")
+const HELM_FACE := Color(0.016, 0.039, 0.071, 0.62)
+const HELM_EDGE := Color(0.93, 0.9, 0.84, 0.16)
+const HELM_RULE := Color(0.93, 0.9, 0.84, 0.1)
+const HELM_UNLIT := Color(0.93, 0.9, 0.84, 0.12)
+const HELM_SHADOW := Color(0.0, 0.02, 0.05, 0.42)
+const BONE := Color("eee7d8")
+const BONE_DIM := Color(0.933, 0.906, 0.847, 0.66)
+const SIGNAL := Color("f2c33a")
+const PORT := Color("ec5b42")
+const STARBOARD := Color("4fcb8e")
+## Roboto Mono (Apache 2.0, licence beside the file) for the measured numbers.
+const MONO_FONT_PATH := "res://Sailing the Infinite Archipelago/assets/fonts/RobotoMono-Variable.ttf"
+const HELM_RADIUS := 6
+## Width of the name column down the left of the drawer.
+const HELM_LABEL_COLUMN := 76.0
 
 const FONT_NAMES: PackedStringArray = ["Avenir Next", "Nunito", "Segoe UI", "Helvetica Neue", "Arial"]
 ## Marcellus (SIL OFL 1.1, licence beside the file): a flared titling face in the
@@ -81,12 +102,18 @@ var _wind_label: Label
 var _speed_label: Label
 var _unit_label: Label
 var _pos_label: Label
+var _pos_flag: ColorRect
+var _pos_box: HBoxContainer
+var _heading_label: Label
+var _heading_name: Label
 var _trim_hint: Label
-var _sail_buttons: Array[Button] = []
-var _engine_buttons: Array[Button] = []
+var _sail_selector: Selector
+var _sail_value: Label
+var _engine_selector: Selector
 var _engine_label: Label
-var _trim_bar: TrimBar
-var _trim_button: Button
+var _trim_meter: TrimMeter
+var _trim_selector: Selector
+var _trim_value: Label
 var _toast_stack: VBoxContainer
 var _toast_queue: Array[Dictionary] = []
 var _hint_holder: Control
@@ -132,24 +159,31 @@ func _process(delta: float) -> void:
 	_dial.wind_target = WindManager.angle
 	_dial.strength = WindManager.strength
 	_dial.boom = _ship.boom_angle
-	_set_text(_wind_label, "%s from %s" % [WindManager.get_strength_name().to_lower(), WindManager.get_from_cardinal()])
+	_set_text(_wind_label, "%s from %s" % [WindManager.get_strength_name(), WindManager.get_from_cardinal()])
+	_set_text(_heading_label, "%03d" % (roundi(rad_to_deg(_ship.heading)) % 360))
+	_set_text(_heading_name, WindManager.bearing_to_cardinal(_ship.heading))
 
 	_shown_kmh = lerpf(_shown_kmh, _ship.get_speed_kmh(), 1.0 - exp(-6.0 * delta))
 	_set_text(_speed_label, "%d" % roundi(absf(_shown_kmh)))
-	_set_text(_unit_label, "km/h astern" if _shown_kmh < -0.3 else "km/h")
+	_set_text(_unit_label, "KM/H ASTERN" if _shown_kmh < -0.3 else "KM/H")
 
 	var pos := _ship.point_of_sail
 	if pos != _last_point_of_sail:
 		_last_point_of_sail = pos
-		_pos_label.text = pos
-		_pos_label.add_theme_color_override("font_color", _point_of_sail_colour(pos))
-		UiMotion.pulse(_pos_label, 1.12)
+		_pos_label.text = pos.to_upper()
+		var pos_colour := _point_of_sail_colour(pos)
+		_pos_label.add_theme_color_override("font_color", pos_colour)
+		_pos_flag.color = pos_colour
+		UiMotion.pulse(_pos_box, 1.1)
 
 	var hint := _trim_hint_for_ship()
 	_set_text(_trim_hint, hint[0])
 	_trim_hint.add_theme_color_override("font_color", hint[1])
-	_trim_bar.target = _ship.trim_efficiency
-	_trim_bar.dim = _ship.hoist < 0.05
+	_trim_meter.target = _ship.trim_efficiency
+	_trim_meter.dim = _ship.hoist < 0.05
+	var trim_state := _trim_state()
+	_set_text(_trim_value, trim_state[0])
+	_trim_value.add_theme_color_override("font_color", trim_state[1])
 	_rig.trim = _ship.trim_efficiency
 	_rig.dim_trim = _ship.hoist < 0.05
 
@@ -239,36 +273,27 @@ func _auto_intro() -> void:
 
 
 func _on_sail_level_changed(level: int, animate := true) -> void:
-	for i in _sail_buttons.size():
-		_sail_buttons[i].set_pressed_no_signal(i == level)
+	_sail_selector.select(level, animate)
+	_sail_value.text = ShipController.SAIL_LEVEL_NAMES[level]
+	_sail_value.add_theme_color_override("font_color", BONE_DIM if level == ShipController.SailLevel.FURLED else SIGNAL)
 	_rig.set_sail(level, animate)
-	if animate and level < _sail_buttons.size() and _drawer_open:
-		UiMotion.pulse(_sail_buttons[level], 1.14)
+	if animate and _drawer_open:
+		UiMotion.pulse(_sail_value, 1.1)
 
 
 func _on_throttle_changed(level: int, animate := true) -> void:
-	for i in _engine_buttons.size():
-		_engine_buttons[i].set_pressed_no_signal(i == level)
+	_engine_selector.select(level, animate)
 	_engine_label.text = ShipController.THROTTLE_NAMES[level]
-	var colour := MUTED
-	if level == ShipController.Throttle.ASTERN:
-		colour = CORAL
-	elif level != ShipController.Throttle.STOP:
-		colour = AMBER_SOFT
-	_engine_label.add_theme_color_override("font_color", colour)
+	_engine_label.add_theme_color_override("font_color", engine_colour(level, BONE_DIM))
 	_rig.set_throttle(level, animate)
 	if animate and _drawer_open:
-		UiMotion.pulse(_engine_buttons[level], 1.14)
-		UiMotion.pulse(_engine_label, 1.12)
+		UiMotion.pulse(_engine_label, 1.1)
 
 
 func _on_trim_mode_changed(is_auto: bool, animate := true) -> void:
-	_trim_button.text = "AUTO" if is_auto else "HAND"
-	_trim_button.set_pressed_no_signal(is_auto)
+	_trim_selector.select(0 if is_auto else 1, animate)
 	_rig.auto_trim = is_auto
 	_rig.queue_redraw()
-	if animate and _drawer_open:
-		UiMotion.pulse(_trim_button, 1.16)
 
 
 func _on_wind_shift_started(target_angle: float, target_strength: float) -> void:
@@ -287,12 +312,38 @@ func _on_gust_started(_peak: float) -> void:
 func _point_of_sail_colour(pos: String) -> Color:
 	match pos:
 		"In irons":
-			return CORAL
+			return PORT
 		"Close-hauled", "Close reach":
-			return AMBER_SOFT
+			return SIGNAL
 		"Beam reach", "Broad reach":
-			return SEA
-	return CREAM_DIM
+			return STARBOARD
+	return BONE
+
+
+## The engine order's colour: astern is careful, stop is neutral, ahead is live.
+static func engine_colour(level: int, stopped: Color) -> Color:
+	if level == ShipController.Throttle.ASTERN:
+		return PORT
+	if level == ShipController.Throttle.STOP:
+		return stopped
+	return SIGNAL
+
+
+## Trim quality: port red when the sail flogs or stalls, signal yellow when close,
+## starboard green when it draws.
+static func trim_colour(quality: float) -> Color:
+	return PORT.lerp(SIGNAL, smoothstep(0.35, 0.7, quality)).lerp(STARBOARD, smoothstep(0.75, 0.95, quality))
+
+
+## [word, colour] for how the sail is drawing, under TRIM in the drawer.
+func _trim_state() -> Array:
+	if _ship.hoist < 0.05:
+		return ["Sails down", BONE_DIM]
+	var quality := _ship.trim_efficiency
+	if quality >= 0.85:
+		return ["Drawing", STARBOARD]
+	var word := "Luffing" if _ship.sheet_angle > _ship.ideal_sheet_angle else "Too tight"
+	return [word, trim_colour(quality)]
 
 
 ## [text, colour] for the line under the speed readout.
@@ -304,29 +355,29 @@ static func _say(keys: String, touch: String) -> String:
 func _trim_hint_for_ship() -> Array:
 	var motoring := _ship.engine_rpm > 0.05
 	if _ship.moored:
-		return [_say("Moored · Space or W to cast off", "Moored · tap Cast off, or hoist sail"), SEA]
+		return [_say("Moored · Space or W to cast off", "Moored · tap Cast off, or hoist sail"), STARBOARD]
 	if not _ship.berth_near.is_empty():
 		if _ship.can_moor():
-			return [_say("Space · moor at %s", "Tap Moor to tie up at %s") % _ship.berth_near["name"], AMBER_SOFT]
-		return ["Slow down to moor at %s" % _ship.berth_near["name"], MUTED]
+			return [_say("Space · moor at %s", "Tap Moor to tie up at %s") % _ship.berth_near["name"], SIGNAL]
+		return ["Slow down to moor at %s" % _ship.berth_near["name"], BONE_DIM]
 	if _ship.speed < -0.3:
-		return [_say("Going astern · W stops, A / D swing the stern", "Going astern · sail up stops, steer swings the stern"), CORAL]
+		return [_say("Going astern · W stops, A / D swing the stern", "Going astern · sail up stops, steer swings the stern"), PORT]
 	if _ship.sail_level == ShipController.SailLevel.FURLED:
 		if motoring:
-			return [_say("Motoring · W to hoist sail", "Motoring · sail up to hoist"), MUTED]
-		return [_say("Sails furled · W to hoist, S to back up", "Sails furled · sail up to hoist, down to back up"), MUTED]
+			return [_say("Motoring · W to hoist sail", "Motoring · sail up to hoist"), BONE_DIM]
+		return [_say("Sails furled · W to hoist, S to back up", "Sails furled · sail up to hoist, down to back up"), BONE_DIM]
 	if _ship.point_of_sail == "In irons":
 		if motoring:
-			return ["Motoring into the wind", MUTED]
-		return [_say("Head to wind · bear away, or R for engine", "Head to wind · bear away, or engine +"), CORAL]
+			return ["Motoring into the wind", BONE_DIM]
+		return [_say("Head to wind · bear away, or R for engine", "Head to wind · bear away, or engine +"), PORT]
 	if _ship.auto_trim:
-		return ["Sails auto-trimmed", MUTED]
+		return ["Sails auto-trimmed", BONE_DIM]
 	var over := _ship.sheet_angle - _ship.ideal_sheet_angle
 	if over > deg_to_rad(8.0):
-		return ["Sails luffing · haul in with Q", AMBER_SOFT]
+		return ["Sails luffing · haul in with Q", SIGNAL]
 	if over < deg_to_rad(-10.0):
-		return ["Over-trimmed · ease out with E", AMBER_SOFT]
-	return ["Drawing beautifully", SEA]
+		return ["Over-trimmed · ease out with E", SIGNAL]
+	return ["Drawing beautifully", STARBOARD]
 
 
 # =============================================================================
@@ -352,122 +403,160 @@ func _build_dock() -> void:
 	_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 
-## The always-visible gauge: compass on the left, readouts on the right.
+## The always-visible gauge: the compass on the left; speed, wind, heading, the
+## coaching line and the rig strip on the right.
 func _build_instrument() -> PanelContainer:
-	var card := _card(Vector4(12, 12, 18, 12))
-	var row := make_hbox(14)
+	var card := _helm_card(Vector4(14, 14, 18, 14))
+	var row := make_hbox(18)
 	card.add_child(row)
 
 	_dial = WindDial.new()
-	_dial.custom_minimum_size = Vector2(112.0, 112.0)
+	_dial.custom_minimum_size = Vector2(132.0, 132.0)
 	_dial.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(_dial)
 
-	var col := make_vbox(2)
+	var col := make_vbox(0)
+	col.custom_minimum_size.x = 280.0
 	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(col)
 
-	var readout := make_hbox(6)
-	_speed_label = make_label("0", &"Numeral")
+	# Speed in measured figures; the point of sail flies its flag on the right.
+	var readout := make_hbox(8)
+	_speed_label = make_label("0", &"HelmNumeral")
 	readout.add_child(_speed_label)
-	_unit_label = make_label("km/h", &"Unit")
-	_unit_label.size_flags_vertical = Control.SIZE_SHRINK_END
-	_unit_label.custom_minimum_size.y = 34.0
-	_unit_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	readout.add_child(_unit_label)
+	_unit_label = make_label("KM/H", &"HelmLabel")
+	readout.add_child(_on_baseline(_unit_label, 11))
 	readout.add_child(make_spacer())
-	_pos_label = make_label("Beam reach", &"Caption")
-	_pos_label.size_flags_vertical = Control.SIZE_SHRINK_END
-	_pos_label.custom_minimum_size.y = 34.0
-	_pos_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	readout.add_child(_pos_label)
+	_pos_box = make_hbox(7)
+	_pos_flag = ColorRect.new()
+	_pos_flag.custom_minimum_size = Vector2(8.0, 8.0)
+	_pos_flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_pos_flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pos_box.add_child(_pos_flag)
+	_pos_label = make_label("BEAM REACH", &"HelmTag")
+	_pos_box.add_child(_pos_label)
+	readout.add_child(_on_baseline(_pos_box, 12))
 	col.add_child(readout)
 
-	_wind_label = make_label("fresh breeze from W", &"Caption")
-	col.add_child(_wind_label)
-	_trim_hint = make_label("Auto-trimmed", &"Caption")
+	col.add_child(make_gap(6))
+	col.add_child(_rule())
+	col.add_child(make_gap(8))
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 3)
+	grid.add_child(_row_name("WIND"))
+	_wind_label = make_label("Fresh breeze from West", &"HelmValue")
+	grid.add_child(_wind_label)
+	grid.add_child(_row_name("HDG"))
+	var heading := make_hbox(0)
+	_heading_label = make_label("000", &"HelmMono")
+	heading.add_child(_heading_label)
+	# The degree sign from the text face: the mono one carries a full cell of air.
+	heading.add_child(make_label("°", &"HelmValue"))
+	heading.add_child(make_gap(10))
+	_heading_name = make_label("North", &"HelmNote")
+	heading.add_child(_heading_name)
+	grid.add_child(heading)
+	col.add_child(grid)
+
+	col.add_child(make_gap(7))
+	_trim_hint = make_label("Sails auto-trimmed", &"HelmValue")
 	col.add_child(_trim_hint)
-	col.add_child(make_gap(4))
+	col.add_child(make_gap(12))
 	_rig = RigStatus.new()
 	col.add_child(_rig)
 	return card
 
 
-## Full controls; slides up above the instrument while the pointer is over it.
+## Full controls; slides up above the gauge while the pointer is over it. Each row
+## names its control down the left, with the setting underneath in its colour.
 func _build_drawer() -> PanelContainer:
-	var card := _card(Vector4(16, 14, 16, 14))
-	var col := make_vbox(6)
+	var card := _helm_card(Vector4(16, 6, 16, 6))
+	var col := make_vbox(0)
 	card.add_child(col)
 
-	col.add_child(make_label("SAILS", &"Eyebrow"))
-	var sails := make_hbox(6)
-	var group := ButtonGroup.new()
+	_sail_selector = Selector.new(SAIL_SHORT, [BONE, SIGNAL, SIGNAL, SIGNAL])
 	for i in SAIL_SHORT.size():
-		var b := Button.new()
-		b.text = SAIL_SHORT[i]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.tooltip_text = "%s  (W / S)" % ShipController.SAIL_LEVEL_NAMES[i]
-		b.pressed.connect(_on_sail_button_pressed.bind(i))
-		UiMotion.make_tactile(b)
-		sails.add_child(b)
-		_sail_buttons.append(b)
-	col.add_child(sails)
+		_sail_selector.buttons[i].tooltip_text = "%s  (W / S)" % ShipController.SAIL_LEVEL_NAMES[i]
+	_sail_selector.chosen.connect(_on_sail_button_pressed)
+	_sail_value = make_label("Furled", &"HelmValueSmall")
+	col.add_child(_helm_row("SAIL", _sail_value, _sail_selector))
+	col.add_child(_rule())
 
-	col.add_child(make_gap(2))
-	var trim := make_hbox(10)
-	trim.add_child(make_label("TRIM", &"Eyebrow"))
-	_trim_bar = TrimBar.new()
-	_trim_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_trim_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	trim.add_child(_trim_bar)
-	_trim_button = Button.new()
-	_trim_button.text = "AUTO"
-	_trim_button.theme_type_variation = &"Pill"
-	_trim_button.toggle_mode = true
-	_trim_button.focus_mode = Control.FOCUS_NONE
-	_trim_button.custom_minimum_size.x = 58.0
-	_trim_button.tooltip_text = "Auto-trim the sheet  (T)"
-	_trim_button.pressed.connect(func() -> void:
+	var trim := make_hbox(12)
+	_trim_meter = TrimMeter.new()
+	_trim_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trim_meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	trim.add_child(_trim_meter)
+	_trim_selector = Selector.new(["Auto", "Hand"], [STARBOARD, SIGNAL])
+	_trim_selector.custom_minimum_size.x = 116.0
+	_trim_selector.buttons[0].tooltip_text = "Auto-trim the sheet  (T)"
+	_trim_selector.buttons[1].tooltip_text = "Trim by hand  (Q / E)"
+	_trim_selector.chosen.connect(func(index: int) -> void:
 		if _ship:
-			_ship.set_auto_trim(not _ship.auto_trim))
-	UiMotion.make_tactile(_trim_button, 1.08, 0.9)
-	trim.add_child(_trim_button)
-	col.add_child(trim)
+			_ship.set_auto_trim(index == 0))
+	trim.add_child(_trim_selector)
+	_trim_value = make_label("Drawing", &"HelmValueSmall")
+	col.add_child(_helm_row("TRIM", _trim_value, trim))
+	col.add_child(_rule())
 
-	col.add_child(make_gap(2))
-	var engine_head := make_hbox(8)
-	engine_head.add_child(make_label("ENGINE", &"Eyebrow"))
-	engine_head.add_child(make_spacer())
-	_engine_label = make_label("Stop", &"Caption")
-	engine_head.add_child(_engine_label)
-	col.add_child(engine_head)
-	var engine := make_hbox(5)
-	var engine_group := ButtonGroup.new()
+	_engine_selector = Selector.new(ENGINE_SHORT, [PORT, BONE, SIGNAL, SIGNAL, SIGNAL])
 	for i in ENGINE_SHORT.size():
-		var b := Button.new()
-		b.text = ENGINE_SHORT[i]
-		b.theme_type_variation = &"Segment"
-		b.toggle_mode = true
-		b.button_group = engine_group
-		b.focus_mode = Control.FOCUS_NONE
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.tooltip_text = "%s  (R / F)" % ShipController.THROTTLE_NAMES[i]
-		if i == ShipController.Throttle.ASTERN:
-			# Astern lights coral rather than amber: it's the "careful" setting.
-			for state: StringName in [&"pressed", &"hover_pressed"]:
-				var sb := (theme.get_stylebox(state, &"Segment") as StyleBoxFlat).duplicate() as StyleBoxFlat
-				sb.bg_color = CORAL if state == &"pressed" else CORAL.lightened(0.12)
-				sb.border_color = CORAL.lightened(0.2)
-				b.add_theme_stylebox_override(state, sb)
-		b.pressed.connect(_on_engine_button_pressed.bind(i))
-		UiMotion.make_tactile(b)
-		engine.add_child(b)
-		_engine_buttons.append(b)
-	col.add_child(engine)
+		_engine_selector.buttons[i].tooltip_text = "%s  (R / F)" % ShipController.THROTTLE_NAMES[i]
+	_engine_selector.chosen.connect(_on_engine_button_pressed)
+	_engine_label = make_label("Stop", &"HelmValueSmall")
+	col.add_child(_helm_row("ENGINE", _engine_label, _engine_selector))
 	return card
+
+
+## One drawer row: the control's name and its current setting, then the control.
+func _helm_row(title: String, value: Label, control: Control) -> Control:
+	var pad := MarginContainer.new()
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.add_theme_constant_override("margin_top", 10)
+	pad.add_theme_constant_override("margin_bottom", 10)
+	var row := make_hbox(14)
+	pad.add_child(row)
+	var names := make_vbox(2)
+	names.custom_minimum_size.x = HELM_LABEL_COLUMN
+	names.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	names.add_child(make_label(title, &"HelmLabel"))
+	names.add_child(value)
+	row.add_child(names)
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	control.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(control)
+	return pad
+
+
+func _row_name(text: String) -> Label:
+	var label := make_label(text, &"HelmLabel")
+	label.custom_minimum_size.x = 34.0
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.size_flags_vertical = Control.SIZE_FILL
+	return label
+
+
+## A hairline across the helm, between groups.
+func _rule() -> ColorRect:
+	var line := ColorRect.new()
+	line.color = HELM_RULE
+	line.custom_minimum_size.y = 1.0
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return line
+
+
+## Sits a small label on the big numeral's baseline rather than its descender.
+func _on_baseline(control: Control, lift: int) -> MarginContainer:
+	var pad := MarginContainer.new()
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.add_theme_constant_override("margin_bottom", lift)
+	pad.size_flags_vertical = Control.SIZE_SHRINK_END
+	pad.add_child(control)
+	return pad
 
 
 func _on_engine_button_pressed(level: int) -> void:
@@ -686,18 +775,18 @@ func _drain_toast_queue() -> void:
 # Small builders (static: the title and pause screens use them too)
 # =============================================================================
 
-## A warm ink card whose border warms and which lifts a touch on hover.
-func _card(margins: Vector4) -> PanelContainer:
-	var card := PanelContainer.new()
-	var style := (theme.get_stylebox(&"panel", &"PanelContainer") as StyleBoxFlat).duplicate() as StyleBoxFlat
+## A helm panel: night-sea glass whose hairline warms to signal yellow on hover.
+func _helm_card(margins: Vector4) -> HelmCard:
+	var card := HelmCard.new()
+	var style := (theme.get_stylebox(&"panel", &"HelmCard") as StyleBoxFlat).duplicate() as StyleBoxFlat
 	style.content_margin_left = margins.x
 	style.content_margin_top = margins.y
 	style.content_margin_right = margins.z
 	style.content_margin_bottom = margins.w
 	card.add_theme_stylebox_override(&"panel", style)
 	card.mouse_filter = Control.MOUSE_FILTER_PASS
-	card.mouse_entered.connect(func() -> void: UiMotion.spring(style, ^"border_color", Color(AMBER, 0.42), 0.5, card))
-	card.mouse_exited.connect(func() -> void: UiMotion.spring(style, ^"border_color", LINE, 0.5, card))
+	card.mouse_entered.connect(func() -> void: UiMotion.spring(style, ^"border_color", Color(SIGNAL, 0.38), 0.5, card))
+	card.mouse_exited.connect(func() -> void: UiMotion.spring(style, ^"border_color", HELM_EDGE, 0.5, card))
 	return card
 
 
@@ -869,8 +958,60 @@ static func build_theme() -> Theme:
 	t.set_color(&"font_color", &"TooltipLabel", CREAM)
 	t.set_font_size(&"font_size", &"TooltipLabel", 12)
 
+	_add_helm_styles(t, regular, strong)
 	_add_menu_styles(t, strong, numerals)
 	return t
+
+
+## The helm (gauge and drawer) has type styles of its own, so the menus keep theirs.
+static func _add_helm_styles(t: Theme, regular: Font, strong: Font) -> void:
+	var weight := TextServerManager.get_primary_interface().name_to_tag("wght")
+	var mono_file := load(MONO_FONT_PATH) as FontFile
+	var mono := FontVariation.new()
+	mono.base_font = mono_file
+	mono.variation_opentype = {weight: 500}
+	var mono_text := FontVariation.new()
+	mono_text.base_font = mono_file
+	mono_text.variation_opentype = {weight: 450}
+	var caps := FontVariation.new()
+	caps.base_font = strong
+	caps.spacing_glyph = 2
+
+	_variation(t, &"HelmLabel", &"Label", caps, 10, BONE_DIM)
+	_variation(t, &"HelmTag", &"Label", caps, 11, BONE)
+	_variation(t, &"HelmValue", &"Label", regular, 13, BONE)
+	_variation(t, &"HelmValueSmall", &"Label", strong, 12, BONE)
+	_variation(t, &"HelmNote", &"Label", regular, 13, BONE_DIM)
+	_variation(t, &"HelmNumeral", &"Label", mono, 46, BONE)
+	_variation(t, &"HelmMono", &"Label", mono_text, 13, BONE)
+	# The numeral's line box is tall; pull the next row up under it.
+	t.set_constant(&"line_spacing", &"HelmNumeral", -8)
+
+	t.set_type_variation(&"HelmCard", &"PanelContainer")
+	var card := _flat(HELM_GLASS, HELM_RADIUS, Vector4(14, 14, 16, 14), HELM_EDGE, 0)
+	card.shadow_color = HELM_SHADOW
+	card.shadow_size = 18
+	card.shadow_offset = Vector2(0, 7)
+	t.set_stylebox(&"panel", &"HelmCard", card)
+
+	# Choices in a Selector: bare type; the sliding block behind them shows the choice.
+	t.set_type_variation(&"HelmSegment", &"Button")
+	var bare := StyleBoxEmpty.new()
+	bare.content_margin_left = 8
+	bare.content_margin_right = 8
+	bare.content_margin_top = 6
+	bare.content_margin_bottom = 6
+	var wash := _flat(Color(BONE, 0.07), 3, Vector4(8, 6, 8, 6), Color(0, 0, 0, 0), 0)
+	for state: StringName in [&"normal", &"pressed", &"hover_pressed", &"disabled", &"focus"]:
+		t.set_stylebox(state, &"HelmSegment", bare)
+	t.set_stylebox(&"hover", &"HelmSegment", wash)
+	t.set_font(&"font", &"HelmSegment", strong)
+	t.set_font_size(&"font_size", &"HelmSegment", 12)
+	t.set_color(&"font_color", &"HelmSegment", BONE_DIM)
+	t.set_color(&"font_hover_color", &"HelmSegment", BONE)
+	t.set_color(&"font_focus_color", &"HelmSegment", BONE)
+	t.set_color(&"font_pressed_color", &"HelmSegment", HELM_SOLID)
+	t.set_color(&"font_hover_pressed_color", &"HelmSegment", HELM_SOLID)
 
 
 ## Title and pause screens: ink lettering straight onto the sea haze, no panels.
@@ -1021,14 +1162,150 @@ static func _disc_texture(radius: int, fill: Color, ring: Color) -> ImageTexture
 # Custom-drawn widgets
 # =============================================================================
 
-## Compass rose that turns with the ship (bow always up), a wind arrow blowing in
-## from the rim, a coral no-go wedge where the boat would stall head to wind, and
-## a tiny boat glyph whose boom mirrors the real sheet. Angles ride on springs.
-## Drawn for any size; the geometry was laid out at radius 84 and scales with k.
+## The helm's glass panel, with a fine light edge along the top like a lens catching the sky.
+class HelmCard extends PanelContainer:
+	func _draw() -> void:
+		var inset := float(CozyHUD.HELM_RADIUS) + 2.0
+		draw_line(Vector2(inset, 1.5), Vector2(size.x - inset, 1.5), Color(1.0, 1.0, 1.0, 0.07), 1.0)
+
+
+## A groove of choices with one signal block that springs to the chosen one, like the
+## handle of an engine-room telegraph. Each choice lights the block its own colour
+## (astern port red, stop bone, ahead signal yellow). The choices are real Buttons.
+class Selector extends MarginContainer:
+	signal chosen(index: int)
+
+	var buttons: Array[Button] = []
+	var _colours: Array[Color] = []
+	var _row: HBoxContainer
+	var _at := 0.0
+	var _colour := CozyHUD.SIGNAL
+	var _tween: Tween
+	var _groove := StyleBoxFlat.new()
+	var _block := StyleBoxFlat.new()
+
+	func _init(labels: PackedStringArray, colours: Array[Color]) -> void:
+		_colours = colours
+		mouse_filter = Control.MOUSE_FILTER_PASS
+		for side: String in ["left", "top", "right", "bottom"]:
+			add_theme_constant_override("margin_" + side, 3)
+		_groove.bg_color = Color(0.0, 0.0, 0.0, 0.24)
+		_groove.border_color = CozyHUD.HELM_RULE
+		_groove.set_border_width_all(1)
+		_groove.set_corner_radius_all(5)
+		_groove.anti_aliasing = true
+		_block.set_corner_radius_all(3)
+		_block.anti_aliasing = true
+		_block.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+		_block.shadow_size = 3
+		_block.shadow_offset = Vector2(0.0, 1.0)
+		_row = HBoxContainer.new()
+		_row.add_theme_constant_override("separation", 2)
+		_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_row)
+		var group := ButtonGroup.new()
+		for i in labels.size():
+			var b := Button.new()
+			b.text = labels[i]
+			b.theme_type_variation = &"HelmSegment"
+			b.toggle_mode = true
+			b.button_group = group
+			b.focus_mode = Control.FOCUS_NONE
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.pressed.connect(func() -> void: chosen.emit(i))
+			UiMotion.make_tactile(b, 1.04, 0.93)
+			_row.add_child(b)
+			buttons.append(b)
+		_row.sort_children.connect(func() -> void:
+			_ink()
+			queue_redraw())
+
+	func select(index: int, animate: bool) -> void:
+		for i in buttons.size():
+			buttons[i].set_pressed_no_signal(i == index)
+		var colour: Color = _colours[index] if index < _colours.size() else CozyHUD.SIGNAL
+		if _tween and _tween.is_valid():
+			_tween.kill()
+		if not animate:
+			_at = float(index)
+			_colour = colour
+			_ink()
+			queue_redraw()
+			return
+		_tween = create_tween().set_parallel()
+		_tween.tween_method(_set_at, _at, float(index), 0.6).set_trans(Tween.TRANS_SPRING).set_ease(Tween.EASE_OUT)
+		_tween.tween_method(_set_colour, _colour, colour, 0.22).set_trans(Tween.TRANS_SINE)
+
+	func _set_at(value: float) -> void:
+		_at = value
+		_ink()
+		queue_redraw()
+
+	## Where the block will draw this frame.
+	func _block_rect() -> Rect2:
+		# Between two choices the block glides; a spring's overshoot carries it past a little.
+		var lo := clampi(floori(_at), 0, buttons.size() - 2)
+		var t := _at - lo
+		var a := _button_rect(lo)
+		var b := _button_rect(lo + 1)
+		return Rect2(a.position.lerp(b.position, t), a.size.lerp(b.size, t))
+
+	## A choice's type turns dark only as far as the block lies under it, so no word
+	## goes dark on the bare groove while the block is still on its way.
+	func _ink() -> void:
+		if buttons.size() < 2:
+			return
+		var block := _block_rect()
+		for b in buttons:
+			var own := Rect2(_row.position + b.position, b.size)
+			var cover := 0.0
+			if own.size.x > 0.0:
+				cover = clampf((minf(own.end.x, block.end.x) - maxf(own.position.x, block.position.x)) / own.size.x, 0.0, 1.0)
+			var dark := smoothstep(0.35, 0.8, cover)
+			var still := CozyHUD.BONE_DIM.lerp(CozyHUD.HELM_SOLID, dark)
+			var hovered := CozyHUD.BONE.lerp(CozyHUD.HELM_SOLID, dark)
+			b.add_theme_color_override(&"font_color", still)
+			b.add_theme_color_override(&"font_pressed_color", still)
+			b.add_theme_color_override(&"font_hover_color", hovered)
+			b.add_theme_color_override(&"font_hover_pressed_color", hovered)
+
+	func _set_colour(value: Color) -> void:
+		_colour = value
+		queue_redraw()
+
+	func _button_rect(i: int) -> Rect2:
+		var b := buttons[clampi(i, 0, buttons.size() - 1)]
+		return Rect2(_row.position + b.position, b.size)
+
+	func _draw() -> void:
+		draw_style_box(_groove, Rect2(Vector2.ZERO, size))
+		if buttons.size() < 2:
+			return
+		var rect := _block_rect()
+		# Hairline stops between the unlit choices.
+		for i in range(1, buttons.size()):
+			var x := _button_rect(i).position.x - 1.0
+			if x > rect.position.x - 4.0 and x < rect.end.x + 4.0:
+				continue
+			draw_line(Vector2(x, size.y * 0.34), Vector2(x, size.y * 0.66), CozyHUD.HELM_RULE, 1.0)
+		_block.bg_color = _colour
+		draw_style_box(_block, rect)
+		draw_line(rect.position + Vector2(3.0, 0.5), Vector2(rect.end.x - 3.0, rect.position.y + 0.5),
+			Color(1.0, 1.0, 1.0, 0.3), 1.0)
+
+
+## The wind instrument, read like a yacht's: the card turns under a fixed lubber mark
+## (bow always up), port red and starboard green arcs mark the close-hauled sectors
+## either side of the bow, and the wind needle blows in from the rim toward the boat.
+## A gust snaps the needle; travelling gaps run down it faster in stronger wind. The
+## boat glyph's boom shows the real sheet. Angles ride on springs.
+## Laid out at radius 64; scales with k.
 class WindDial extends Control:
 	const STIFFNESS := 70.0
 	const DAMPING := 10.0
-	const NO_GO := 0.66   # half-width of the no-go wedge, radians (~38 deg)
+	## Close-hauled lies between these angles off the bow (ShipController's points of sail).
+	const IRONS := 38.0
+	const CLOSE := 62.0
 
 	var heading_target := 0.0
 	var wind_target := 0.0
@@ -1054,7 +1331,7 @@ class WindDial extends Control:
 
 	func punch() -> void:
 		var tw := create_tween()
-		tw.tween_property(self, "_punch", 1.35, 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_property(self, "_punch", 1.3, 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 		tw.tween_property(self, "_punch", 1.0, 0.9).set_trans(Tween.TRANS_SPRING).set_ease(Tween.EASE_OUT)
 
 	func _process(delta: float) -> void:
@@ -1063,132 +1340,156 @@ class WindDial extends Control:
 		_heading = wrapf(_heading + _heading_vel * delta, 0.0, TAU)
 		_wind_vel += (wrapf(wind_target - _wind, -PI, PI) * STIFFNESS - _wind_vel * DAMPING) * delta
 		_wind = wrapf(_wind + _wind_vel * delta, 0.0, TAU)
-		_flow = fposmod(_flow + delta * lerpf(0.35, 1.1, strength), 1.0)
+		_flow = fposmod(_flow + delta * lerpf(0.3, 1.0, strength), 1.0)
 		queue_redraw()
 
 	## Screen direction of a bearing measured clockwise from "up".
 	static func _dir(bearing: float) -> Vector2:
 		return Vector2(sin(bearing), -cos(bearing))
 
+	## draw_arc angle for a bearing (draw_arc measures from +x, turning clockwise on screen).
+	static func _arc(bearing_deg: float) -> float:
+		return deg_to_rad(bearing_deg) - PI * 0.5
+
 	func _draw() -> void:
 		var c := size * 0.5
-		var r := minf(size.x, size.y) * 0.5 - 2.0
-		var k := r / 84.0
-		draw_circle(c, r, Color(0.0, 0.0, 0.0, 0.2))
-
-		# No-go wedge around where the wind comes from.
+		var r := minf(size.x, size.y) * 0.5 - 1.0
+		var k := r / 64.0
+		var bone := CozyHUD.BONE
 		var from := _wind - _heading + PI
-		var wedge := PackedVector2Array([c])
-		for i in 13:
-			wedge.append(c + _dir(from - NO_GO + 2.0 * NO_GO * float(i) / 12.0) * (r - 3.0))
-		draw_colored_polygon(wedge, Color(CozyHUD.CORAL, 0.14))
-		draw_arc(c, r, 0.0, TAU, 72, CozyHUD.LINE, 1.5, true)
 
-		# Ticks every 15 degrees, longer at 90.
-		for i in 24:
-			var d := _dir(deg_to_rad(i * 15.0) - _heading)
-			var major := i % 6 == 0
-			var mid := i % 2 == 0
-			var length := (9.0 if major else (6.0 if mid else 4.0)) * k + 1.0
-			var colour := CozyHUD.MUTED if major or mid else CozyHUD.LINE
-			draw_line(c + d * (r - 4.0 * k - length), c + d * (r - 4.0 * k), colour, 1.5 if major else 1.0, true)
+		# Face and bezel: a darker well inside the glass, an outer hairline and an inner one.
+		draw_circle(c, r, CozyHUD.HELM_FACE, true, -1.0, true)
+		draw_arc(c, r, 0.0, TAU, 96, CozyHUD.HELM_EDGE, 1.0, true)
+		var card_r := r - 9.0 * k
+		draw_arc(c, card_r, 0.0, TAU, 96, CozyHUD.HELM_RULE, 1.0, true)
 
-		var font := get_theme_default_font()
-		var font_size := clampi(roundi(13.0 * k), 10, 13)
+		# Close-hauled sectors on the bezel band, fixed to the boat; the no-go between them.
+		var band := r - 4.5 * k
+		draw_arc(c, band, _arc(-CLOSE), _arc(-IRONS), 16, CozyHUD.PORT, 3.0 * k, true)
+		draw_arc(c, band, _arc(IRONS), _arc(CLOSE), 16, CozyHUD.STARBOARD, 3.0 * k, true)
+		draw_arc(c, band, _arc(-IRONS + 9.0), _arc(IRONS - 9.0), 24, Color(bone, 0.1), 3.0 * k, true)
+
+		# The card: ticks every 5 degrees, heavier at 10, 30 and the cardinals.
+		for i in 72:
+			var deg := i * 5
+			var d := _dir(deg_to_rad(deg) - _heading)
+			var length := 2.5
+			var colour := Color(bone, 0.2)
+			var width := 1.0
+			if deg % 90 == 0:
+				length = 7.0
+				colour = Color(bone, 0.9)
+				width = 1.5
+			elif deg % 30 == 0:
+				length = 5.5
+				colour = Color(bone, 0.55)
+			elif deg % 10 == 0:
+				length = 4.0
+				colour = Color(bone, 0.34)
+			if deg == 0:
+				continue
+			draw_line(c + d * (card_r - 1.0), c + d * (card_r - 1.0 - length * k), colour, width, true)
+
+		# North wears the signal colour: a small pointer on the card's rim.
+		var north := _dir(-_heading)
+		var north_side := Vector2(-north.y, north.x)
+		draw_colored_polygon(PackedVector2Array([c + north * (card_r - 1.0),
+			c + north * (card_r - 8.0 * k) + north_side * 3.2 * k,
+			c + north * (card_r - 8.0 * k) - north_side * 3.2 * k]), CozyHUD.SIGNAL)
+
+		var font := get_theme_font(&"font", &"HelmLabel")
+		var font_size := clampi(roundi(11.0 * k), 9, 12)
 		for i in 4:
 			var letter: String = ["N", "E", "S", "W"][i]
 			var bearing := i * PI * 0.5 - _heading
-			var p := c + _dir(bearing) * (r - 17.0 * k - font_size * 0.8)
+			var p := c + _dir(bearing) * (card_r - 10.0 * k - font_size * 0.62)
 			var w := font.get_string_size(letter, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 			var baseline := font.get_ascent(font_size) - font.get_height(font_size) * 0.5
-			var colour := CozyHUD.AMBER if i == 0 else CozyHUD.CREAM_DIM
-			# Letters step aside (fade) when the wind arrow passes over them.
-			colour.a *= lerpf(0.12, 1.0, smoothstep(0.18, 0.42, absf(angle_difference(bearing, from))))
-			draw_string(font, p + Vector2(-w * 0.5, baseline), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
+			var colour := CozyHUD.SIGNAL if i == 0 else Color(bone, 0.82)
+			# Letters step aside (fade) while the wind needle crosses them.
+			colour.a *= lerpf(0.15, 1.0, smoothstep(0.16, 0.4, absf(angle_difference(bearing, from))))
+			draw_string(font, p + Vector2(-w * 0.5 + 1.0, baseline), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
 
-		# Bow marker at the top of the ring.
-		draw_colored_polygon(PackedVector2Array([
-			c + Vector2(0.0, -r + 3.0 * k), c + Vector2(-5.0 * k, -r + 11.0 * k), c + Vector2(5.0 * k, -r + 11.0 * k)]),
-			CozyHUD.CREAM)
+		# Lubber mark: fixed at the bow, across the bezel band.
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0.0, -r + 11.0 * k),
+			c + Vector2(-4.5 * k, -r + 1.5 * k), c + Vector2(4.5 * k, -r + 1.5 * k)]), CozyHUD.SIGNAL)
 
-		# Boat glyph, bow up, with the boom showing the current trim.
-		var g := maxf(k, 0.75)
+		# Boat, bow up: a fine hull outline, the mast, and the boom at the real sheet.
+		var g := maxf(k, 0.8)
 		var hull := PackedVector2Array()
-		for p: Vector2 in [Vector2(0, -16), Vector2(6, -6), Vector2(6.5, 7), Vector2(4, 13),
-				Vector2(-4, 13), Vector2(-6.5, 7), Vector2(-6, -6)]:
-			hull.append(c + p * g)
-		draw_colored_polygon(hull, Color(CozyHUD.CREAM, 0.92))
-		var mast := c + Vector2(0.0, -4.0) * g
-		draw_line(mast, mast + Vector2(sin(boom), cos(boom)) * 14.0 * g, CozyHUD.INK_SOLID, 2.0, true)
-		draw_circle(mast, 2.0, CozyHUD.INK_SOLID)
+		for p: Vector2 in [Vector2(0, -17), Vector2(4.6, -9), Vector2(6, 0), Vector2(5.4, 9), Vector2(3.6, 13),
+				Vector2(-3.6, 13), Vector2(-5.4, 9), Vector2(-6, 0), Vector2(-4.6, -9)]:
+			hull.append(c + Vector2(0.0, 2.0) * g + p * g)
+		draw_colored_polygon(hull, Color(bone, 0.12))
+		hull.append(hull[0])
+		draw_polyline(hull, Color(bone, 0.72), 1.2, true)
+		var mast := c + Vector2(0.0, -3.0) * g
+		draw_line(mast, mast + Vector2(sin(boom), cos(boom)) * 13.0 * g, CozyHUD.SIGNAL, 2.0, true)
+		draw_circle(mast, 2.0 * g, bone, true, -1.0, true)
 
-		# Wind arrow blowing in from the rim toward the boat.
+		# Wind needle: a vane tail at the rim, the shaft, and the head pointing at the boat.
 		var fd := _dir(from)
 		var perp := Vector2(-fd.y, fd.x)
-		var tail := c + fd * (r - 16.0 * k)
-		var tip := c + fd * 25.0 * g
-		var width := maxf(3.0 * k, 2.0) * _punch
-		var head := 12.0 * k * _punch
-		var spread := 7.0 * k * _punch
-		draw_line(tail, tip + fd * head * 0.8, CozyHUD.AMBER, width, true)
-		draw_colored_polygon(PackedVector2Array([tip, tip + fd * head + perp * spread, tip + fd * head - perp * spread]),
-			CozyHUD.AMBER)
+		var tail := c + fd * (card_r - 3.0 * k)
+		var tip := c + fd * 24.0 * g
+		var head := 10.0 * k * _punch
+		var spread := 5.0 * k * _punch
+		draw_line(tail, tip + fd * head * 0.7, bone, maxf(2.2 * k, 1.6) * _punch, true)
+		draw_colored_polygon(PackedVector2Array([tip, tip + fd * head + perp * spread, tip + fd * head - perp * spread]), bone)
 		for n in 2:
-			var base := tail - fd * (n * 6.0 * k)
-			draw_line(base, base + fd * 6.0 * k + perp * 6.0 * k, CozyHUD.AMBER, 2.0, true)
-			draw_line(base, base + fd * 6.0 * k - perp * 6.0 * k, CozyHUD.AMBER, 2.0, true)
-		# Flow dots travel down the arrow faster in stronger wind.
+			var base := tail - fd * (n * 5.0 * k)
+			draw_line(base, base + fd * 5.0 * k + perp * 4.5 * k, bone, 1.6, true)
+			draw_line(base, base + fd * 5.0 * k - perp * 4.5 * k, bone, 1.6, true)
+		# Travelling gaps run down the shaft, faster as the wind rises.
 		for n in 3:
 			var t := fposmod(_flow + n / 3.0, 1.0)
-			draw_circle(tail.lerp(tip + fd * head, t), 1.8, Color(CozyHUD.CREAM, sin(t * PI) * 0.9))
+			draw_circle(tail.lerp(tip + fd * head, t), 1.3 * k, Color(CozyHUD.HELM_SOLID, sin(t * PI) * 0.85), true, -1.0, true)
 
 
-## One line of tiny gauges under the readouts:
-##   sail glyph + four hoist bars | propeller glyph + astern, stop, three ahead | trim bar + AUTO/HAND
-## Each pip fills on a spring when the level changes.
+## The strip under the readouts, three cells split by hairlines, each named with its
+## setting on the right in its colour:
+##   SAIL: four hoist bars rising | ENGINE: astern, stop, three ahead | TRIM: lamps + AUTO/HAND
+## Each bar or lamp fills on a spring when the setting changes.
 class RigStatus extends Control:
-	const BAR_W := 7.0
-	const PIP_R := 4.0
-	const PIP_STEP := 12.5
-	const TRIM_W := 46.0
+	const CELL_GAP := 16.0
+	const SAIL_W := 68.0
+	const ENGINE_W := 100.0
 
 	var trim := 1.0
 	var dim_trim := false
 	var auto_trim := true
+	var _sail_level := 0
+	var _throttle_level := 1
 	var _sail_fill: Array[float] = [0.0, 0.0, 0.0, 0.0]
 	var _engine_fill: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
 	var _sail_tweens: Array[Tween] = [null, null, null, null]
 	var _engine_tweens: Array[Tween] = [null, null, null, null, null]
 	var _trim_shown := 1.0
-	var _style := StyleBoxFlat.new()
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(286.0, 22.0)
+		custom_minimum_size = Vector2(280.0, 30.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_style.set_corner_radius_all(2)
-		_style.anti_aliasing = true
 
 	## Fills bars 1..level (level 0 = furled, nothing up).
 	func set_sail(level: int, animate: bool) -> void:
+		_sail_level = level
 		for i in 4:
 			_set_fill(_sail_fill, _sail_tweens, i, 1.0 if i < level else 0.0, absf(i - level) * 0.04, animate)
 
-	## Pip 0 = astern, 1 = stop, 2..4 = slow, half, full ahead (filled up to the level).
+	## Cell 0 = astern, 1 = stop, 2..4 = slow, half, full ahead (filled up to the level).
 	func set_throttle(level: int, animate: bool) -> void:
+		_throttle_level = level
 		for i in 5:
-			var on := false
-			if i <= 1:
-				on = i == level
-			else:
-				on = level >= i
+			var on := i == level if i <= 1 else level >= i
 			_set_fill(_engine_fill, _engine_tweens, i, 1.0 if on else 0.0, absf(i - level) * 0.04, animate)
 
 	func _set_fill(fills: Array[float], tweens: Array[Tween], i: int, target: float, delay: float, animate: bool) -> void:
 		if tweens[i] and tweens[i].is_valid():
 			tweens[i].kill()
+		queue_redraw()
 		if not animate:
 			fills[i] = target
-			queue_redraw()
 			return
 		if is_equal_approx(fills[i], target):
 			return
@@ -1204,79 +1505,80 @@ class RigStatus extends Control:
 			_trim_shown = next
 			queue_redraw()
 
+	func _caption(x: float, w: float, title: String, value: String, colour: Color) -> void:
+		var font := get_theme_font(&"font", &"HelmLabel")
+		var y := font.get_ascent(9)
+		draw_string(font, Vector2(x, y), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, CozyHUD.BONE_DIM)
+		draw_string(font, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_RIGHT, w, 9, colour)
+
 	func _draw() -> void:
-		var mid := size.y * 0.5
-		var x := 0.0
-		var glyph := CozyHUD.CREAM_DIM
+		var bottom := size.y - 1.0
+		var unlit := CozyHUD.HELM_UNLIT
+		var trim_w := size.x - SAIL_W - ENGINE_W - CELL_GAP * 2.0
+		var engine_x := SAIL_W + CELL_GAP
+		var trim_x := engine_x + ENGINE_W + CELL_GAP
+		for x: float in [SAIL_W + CELL_GAP * 0.5, engine_x + ENGINE_W + CELL_GAP * 0.5]:
+			draw_line(Vector2(x, 1.0), Vector2(x, bottom), CozyHUD.HELM_RULE, 1.0)
 
-		# Sail glyph (mast and a triangle of canvas), then hoist bars rising left to right.
-		draw_line(Vector2(x + 2.0, mid + 8.0), Vector2(x + 2.0, mid - 8.0), glyph, 1.6, true)
-		draw_colored_polygon(PackedVector2Array([Vector2(x + 3.5, mid - 7.0), Vector2(x + 3.5, mid + 6.0),
-			Vector2(x + 13.0, mid + 6.0)]), glyph)
-		x += 20.0
+		# Sail: four bars rising left to right, lit up to the hoist.
+		var furled := _sail_level == ShipController.SailLevel.FURLED
+		_caption(0.0, SAIL_W, "SAIL", CozyHUD.SAIL_SHORT[_sail_level].to_upper(),
+			CozyHUD.BONE_DIM if furled else CozyHUD.SIGNAL)
+		var bar_w := (SAIL_W - 9.0) / 4.0
 		for i in 4:
-			var full_h := 7.0 + i * 3.5
-			var f := clampf(_sail_fill[i], 0.0, 1.2)
-			var h := full_h * (0.75 + 0.25 * f)
-			_style.bg_color = CozyHUD.WELL_HOVER.lerp(CozyHUD.AMBER, clampf(f, 0.0, 1.0))
-			draw_style_box(_style, Rect2(x, mid + 8.0 - h, BAR_W, h))
-			x += BAR_W + 3.0
-		x += 14.0
+			var h := 4.0 + i * 3.0
+			var f := clampf(_sail_fill[i], 0.0, 1.0)
+			draw_rect(Rect2(i * (bar_w + 3.0), bottom - h, bar_w, h), unlit.lerp(CozyHUD.SIGNAL, f))
 
-		# Propeller glyph, then the telegraph: astern (coral), stop (ring), three ahead.
-		var hub := Vector2(x + 7.0, mid)
-		for b in 3:
-			var a := b * TAU / 3.0 - PI * 0.5
-			var d := Vector2(cos(a), sin(a))
-			draw_line(hub + d * 1.5, hub + d * 7.5, glyph, 3.4, true)
-		draw_circle(hub, 2.0, CozyHUD.INK_SOLID)
-		x += 22.0
+		# Engine: astern points back, three ahead step up and the last points forward.
+		var engine_col := CozyHUD.engine_colour(_throttle_level, CozyHUD.BONE)
+		_caption(engine_x, ENGINE_W, "ENGINE", CozyHUD.ENGINE_SHORT[_throttle_level].to_upper(), engine_col)
+		var cell_w := (ENGINE_W - 12.0) / 5.0
+		var top := bottom - 7.0
 		for i in 5:
-			var p := Vector2(x + PIP_R, mid)
-			var f := clampf(_engine_fill[i], 0.0, 1.0)
-			var lit := CozyHUD.AMBER
+			var x := engine_x + i * (cell_w + 3.0)
+			var lit := CozyHUD.SIGNAL
 			if i == 0:
-				lit = CozyHUD.CORAL
+				lit = CozyHUD.PORT
 			elif i == 1:
-				lit = CozyHUD.CREAM
-			var r := PIP_R * (0.85 + 0.25 * _engine_fill[i])
-			draw_circle(p, r, CozyHUD.WELL_HOVER.lerp(lit, f), true, -1.0, true)
-			if i == 1:
-				# Stop sits apart as a hollow ring between astern and ahead.
-				draw_arc(p, PIP_R + 1.8, 0.0, TAU, 20, Color(CozyHUD.CREAM, 0.25 + 0.3 * f), 1.0, true)
-			x += PIP_STEP + (3.0 if i == 1 or i == 0 else 0.0)
-		x += 10.0
+				lit = CozyHUD.BONE
+			var colour := unlit.lerp(lit, clampf(_engine_fill[i], 0.0, 1.0))
+			var shape := PackedVector2Array([Vector2(x, top), Vector2(x + cell_w, top),
+				Vector2(x + cell_w, bottom), Vector2(x, bottom)])
+			if i == 0:
+				shape = PackedVector2Array([Vector2(x + 4.0, top), Vector2(x + cell_w, top),
+					Vector2(x + cell_w, bottom), Vector2(x + 4.0, bottom), Vector2(x, (top + bottom) * 0.5)])
+			elif i == 4:
+				shape = PackedVector2Array([Vector2(x, top), Vector2(x + cell_w - 4.0, top),
+					Vector2(x + cell_w, (top + bottom) * 0.5), Vector2(x + cell_w - 4.0, bottom), Vector2(x, bottom)])
+			draw_colored_polygon(shape, colour)
 
-		# Trim: coral when the sail flogs or stalls, amber when close, sea-glass when drawing.
-		var track := Rect2(x, mid - 2.5, TRIM_W, 5.0)
-		_style.bg_color = CozyHUD.WELL_HOVER
-		draw_style_box(_style, track)
-		var colour := CozyHUD.CORAL.lerp(CozyHUD.AMBER, smoothstep(0.35, 0.7, _trim_shown)) \
-			.lerp(CozyHUD.SEA, smoothstep(0.75, 0.95, _trim_shown))
-		if dim_trim:
-			colour = Color(colour.darkened(0.35), 0.45)
-		_style.bg_color = colour
-		draw_style_box(_style, Rect2(track.position, Vector2(maxf(TRIM_W * _trim_shown, 5.0), 5.0)))
-		x += TRIM_W + 7.0
-		var font := get_theme_default_font()
-		var mode := "AUTO" if auto_trim else "HAND"
-		var baseline := mid + font.get_ascent(12) * 0.5 - 1.0
-		draw_string(font, Vector2(x, baseline), mode, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
-			CozyHUD.SEA if auto_trim else CozyHUD.MUTED)
+		# Trim: lamps lit as far as the sail draws, in the trim colour; AUTO or HAND.
+		_caption(trim_x, trim_w, "TRIM", "AUTO" if auto_trim else "HAND",
+			CozyHUD.STARBOARD if auto_trim else CozyHUD.SIGNAL)
+		var lamps := 7
+		var lamp_w := (trim_w - (lamps - 1) * 2.0) / lamps
+		var lamp_col := CozyHUD.trim_colour(_trim_shown)
+		for i in lamps:
+			var rect := Rect2(trim_x + i * (lamp_w + 2.0), top, lamp_w, 7.0)
+			draw_rect(rect, unlit)
+			var lit := clampf(_trim_shown * lamps - i, 0.0, 1.0)
+			if lit > 0.0 and not dim_trim:
+				draw_rect(rect, Color(lamp_col, lit))
 
 
-## Trim quality: coral when the sail flogs or stalls, amber when close, sea-glass when drawing.
-class TrimBar extends Control:
+## How well the sail draws, as a row of lamps under a fine scale: port red when it
+## flogs or stalls, signal yellow when close, starboard green when it draws.
+class TrimMeter extends Control:
+	const LAMPS := 12
+
 	var target := 1.0
 	var dim := false
 	var _value := 1.0
-	var _style := StyleBoxFlat.new()
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(70.0, 8.0)
+		custom_minimum_size = Vector2(96.0, 16.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_style.set_corner_radius_all(4)
-		_style.anti_aliasing = true
 
 	func _process(delta: float) -> void:
 		var next := lerpf(_value, target, 1.0 - exp(-8.0 * delta))
@@ -1285,15 +1587,20 @@ class TrimBar extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var track := Rect2(0.0, (size.y - 6.0) * 0.5, size.x, 6.0)
-		_style.bg_color = CozyHUD.WELL_HOVER
-		draw_style_box(_style, track)
-		var colour := CozyHUD.CORAL.lerp(CozyHUD.AMBER, smoothstep(0.35, 0.7, _value)) \
-			.lerp(CozyHUD.SEA, smoothstep(0.75, 0.95, _value))
-		if dim:
-			colour = Color(colour.darkened(0.35), 0.45)
-		_style.bg_color = colour
-		draw_style_box(_style, Rect2(track.position, Vector2(maxf(track.size.x * _value, 6.0), 6.0)))
+		var gap := 2.0
+		var w := (size.x - gap * (LAMPS - 1)) / LAMPS
+		var h := 9.0
+		var y := (size.y - h) * 0.5
+		var colour := CozyHUD.trim_colour(_value)
+		for i in LAMPS:
+			var rect := Rect2(i * (w + gap), y, w, h)
+			draw_rect(rect, CozyHUD.HELM_UNLIT)
+			var lit := clampf(_value * LAMPS - i, 0.0, 1.0)
+			if lit > 0.0 and not dim:
+				draw_rect(rect, Color(colour, lit))
+		# The best of the sail lies in the last quarter: a fine mark where it begins.
+		var mark := roundf((w + gap) * LAMPS * 0.75) - gap * 0.5
+		draw_line(Vector2(mark, y - 3.0), Vector2(mark, y + h + 3.0), Color(CozyHUD.BONE, 0.35), 1.0)
 
 
 ## Round badge: a four-point compass star for discoveries, drifting gusts for wind.
