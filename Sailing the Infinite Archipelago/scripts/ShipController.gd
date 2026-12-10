@@ -70,7 +70,9 @@ const MAX_SHEET := 1.535   # 88 degrees
 @export var engine_max_speed := 5.75
 ## How fast the revs follow the telegraph, as a fraction of full power per second.
 @export var engine_spool := 0.9
-@export var start_throttle: Throttle = Throttle.STOP
+## The engine runs at Full ahead from the start (the title screen holds it at Stop
+## until Set Sail).
+@export var start_throttle: Throttle = Throttle.FULL
 
 @export_group("Buoyancy")
 @export var hull_length := 6.4
@@ -324,7 +326,8 @@ func moor_at(berth: Dictionary) -> void:
 		if world:
 			world.save_voyage()
 		get_tree().call_group("cozy_hud", "show_toast", "Moored at %s" % berth["name"],
-			"Your voyage is saved · Space to cast off", "discovery"))
+			"Your voyage is saved · " + ("tap Cast off to leave" if GameSettings.touch else "Space to cast off"),
+			"discovery"))
 
 
 func _find_berth() -> void:

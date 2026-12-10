@@ -69,7 +69,7 @@ func _ready() -> void:
 	_back = HorizonMenu.new()
 	_back.line_span = 0.3
 	col.add_child(_back)
-	_back.add_item(&"back", "BACK").detail = "Esc also goes back"
+	_back.add_item(&"back", "BACK").detail = "Back to the menu" if GameSettings.touch else "Esc also goes back"
 	_back.chosen.connect(func(_id: StringName) -> void: close())
 	_back.set_interactive(false)
 	# Room under the waterline for the BACK caption.

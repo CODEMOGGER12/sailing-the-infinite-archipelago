@@ -116,6 +116,23 @@ func _build() -> void:
 	_menu.chosen.connect(_on_chosen)
 
 	var keys := CozyHUD.make_hbox(6)
+	if GameSettings.touch:
+		keys.add_child(_foot_label("Tap a name to choose · hold your phone sideways"))
+	else:
+		_add_key_hints(keys)
+	# A pill of haze behind the keys keeps the ink readable over a dark night sea.
+	var foot_ground := PanelContainer.new()
+	foot_ground.theme_type_variation = &"MenuFootPanel"
+	foot_ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	foot_ground.add_child(keys)
+	_foot = foot_ground
+	add_child(_foot)
+	_foot.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 22)
+	_foot.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_build_pages()
+
+
+func _add_key_hints(keys: HBoxContainer) -> void:
 	keys.add_child(_menu_key(CozyHUD.make_label("A", &"MenuKeyLabel")))
 	keys.add_child(_menu_key(CozyHUD.make_label("D", &"MenuKeyLabel")))
 	keys.add_child(_foot_label("or"))
@@ -126,16 +143,9 @@ func _build() -> void:
 	var enter := CozyHUD.make_label("Enter", &"MenuKeyLabel")
 	keys.add_child(_menu_key(enter))
 	keys.add_child(_foot_label("select"))
-	# A pill of haze behind the keys keeps the ink readable over a dark night sea.
-	var foot_ground := PanelContainer.new()
-	foot_ground.theme_type_variation = &"MenuFootPanel"
-	foot_ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	foot_ground.add_child(keys)
-	_foot = foot_ground
-	add_child(_foot)
-	_foot.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 22)
-	_foot.grow_horizontal = Control.GROW_DIRECTION_BOTH
 
+
+func _build_pages() -> void:
 	# Pages cover the whole screen; the title steps back while one is open.
 	_settings = SettingsPage.new()
 	add_child(_settings)
@@ -303,7 +313,8 @@ func _set_sail() -> void:
 		_finish()
 		return
 	get_tree().create_timer(0.35).timeout.connect(func() -> void:
-		_ship.set_sail_level(ShipController.SailLevel.HALF))
+		_ship.set_sail_level(ShipController.SailLevel.HALF)
+		_ship.set_throttle(_ship.start_throttle))
 
 	var from := _camera.global_transform
 	var target_cam := _ship.get_camera()

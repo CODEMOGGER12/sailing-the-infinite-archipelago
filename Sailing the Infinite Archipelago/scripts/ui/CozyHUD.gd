@@ -105,6 +105,7 @@ var _intro_played := false
 
 func _ready() -> void:
 	add_to_group("cozy_hud")
+	GameSettings.ensure_loaded()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = build_theme()
@@ -114,6 +115,9 @@ func _ready() -> void:
 	_build_hints()
 	_dock.visible = false
 	_hint_holder.visible = false
+	# On a phone or tablet, buttons on the glass stand in for the keys.
+	if GameSettings.touch:
+		add_child(TouchControls.new())
 
 	WindManager.wind_shift_started.connect(_on_wind_shift_started)
 	WindManager.gust_started.connect(_on_gust_started)
@@ -192,6 +196,15 @@ func show_toast(title: String, subtitle := "", kind := "discovery") -> void:
 ## Keeps the HUD hidden until play_intro() (the title screen owns the opening).
 func hold_intro() -> void:
 	_intro_held = true
+
+
+func intro_played() -> bool:
+	return _intro_played
+
+
+## The top edge of the gauge, in HUD coordinates (TouchControls sit above it).
+func instrument_top() -> float:
+	return _instrument.get_global_rect().position.y
 
 
 func play_intro() -> void:
@@ -283,22 +296,29 @@ func _point_of_sail_colour(pos: String) -> Color:
 
 
 ## [text, colour] for the line under the speed readout.
+## The keyboard's wording, or the touch buttons' on a phone.
+static func _say(keys: String, touch: String) -> String:
+	return touch if GameSettings.touch else keys
+
+
 func _trim_hint_for_ship() -> Array:
 	var motoring := _ship.engine_rpm > 0.05
 	if _ship.moored:
-		return ["Moored · Space or W to cast off", SEA]
+		return [_say("Moored · Space or W to cast off", "Moored · tap Cast off, or hoist sail"), SEA]
 	if not _ship.berth_near.is_empty():
 		if _ship.can_moor():
-			return ["Space · moor at %s" % _ship.berth_near["name"], AMBER_SOFT]
+			return [_say("Space · moor at %s", "Tap Moor to tie up at %s") % _ship.berth_near["name"], AMBER_SOFT]
 		return ["Slow down to moor at %s" % _ship.berth_near["name"], MUTED]
 	if _ship.speed < -0.3:
-		return ["Going astern · W stops, A / D swing the stern", CORAL]
+		return [_say("Going astern · W stops, A / D swing the stern", "Going astern · sail up stops, steer swings the stern"), CORAL]
 	if _ship.sail_level == ShipController.SailLevel.FURLED:
-		return ["Motoring · W to hoist sail", MUTED] if motoring else ["Sails furled · W to hoist, S to back up", MUTED]
+		if motoring:
+			return [_say("Motoring · W to hoist sail", "Motoring · sail up to hoist"), MUTED]
+		return [_say("Sails furled · W to hoist, S to back up", "Sails furled · sail up to hoist, down to back up"), MUTED]
 	if _ship.point_of_sail == "In irons":
 		if motoring:
 			return ["Motoring into the wind", MUTED]
-		return ["Head to wind · bear away, or R for engine", CORAL]
+		return [_say("Head to wind · bear away, or R for engine", "Head to wind · bear away, or engine +"), CORAL]
 	if _ship.auto_trim:
 		return ["Sails auto-trimmed", MUTED]
 	var over := _ship.sheet_angle - _ship.ideal_sheet_angle
@@ -461,7 +481,8 @@ func _on_sail_button_pressed(level: int) -> void:
 
 
 func _update_drawer(delta: float, looking: bool) -> void:
-	if not _intro_played:
+	# The touch buttons do the drawer's job on a phone; a tap there would only fight them.
+	if not _intro_played or GameSettings.touch:
 		return
 	var mouse := get_global_mouse_position()
 	var over := _instrument.get_global_rect().has_point(mouse) \
@@ -565,7 +586,7 @@ func _set_hints_open(open: bool) -> void:
 
 func _play_intro() -> void:
 	_dock.visible = true
-	_hint_holder.visible = true
+	_hint_holder.visible = not GameSettings.touch
 	await get_tree().process_frame
 	var rest_y := _dock.position.y
 	_dock.position.y = rest_y + 40.0
@@ -759,6 +780,11 @@ static func build_theme() -> Theme:
 	_variation(t, &"Unit", &"Label", strong, 14, MUTED)
 	_variation(t, &"ToastTitle", &"Label", heavy, 20, CREAM)
 	_variation(t, &"KeyCapLabel", &"Label", strong, 11, CREAM)
+	# Touch controls: captions over open water carry an ink outline to stay readable.
+	_variation(t, &"TouchCaption", &"Label", tracked, 12, CREAM)
+	t.set_constant(&"outline_size", &"TouchCaption", 6)
+	t.set_color(&"font_outline_color", &"TouchCaption", Color(INK_SOLID, 0.75))
+	_variation(t, &"TouchPill", &"Label", tracked, 15, AMBER_SOFT)
 
 	t.set_stylebox(&"panel", &"PanelContainer", _flat(INK, CARD_RADIUS, Vector4(18, 16, 18, 16), LINE, 14))
 

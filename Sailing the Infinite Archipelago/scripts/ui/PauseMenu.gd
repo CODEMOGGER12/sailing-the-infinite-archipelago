@@ -115,7 +115,7 @@ func _build() -> void:
 	_menu.anchor_bottom = WATERLINE
 	_menu.offset_top = -HorizonMenu.WATER_Y
 	_menu.offset_bottom = _menu.custom_minimum_size.y - HorizonMenu.WATER_Y
-	_menu.add_item(&"resume", "RESUME", true).detail = "Esc also weighs anchor"
+	_menu.add_item(&"resume", "RESUME", true).detail = "Back to the helm" if GameSettings.touch else "Esc also weighs anchor"
 	_menu.add_item(&"discoveries", "DISCOVERIES", false, &"cairn").detail = "Your chart so far"
 	_menu.add_item(&"settings", "SETTINGS", false, &"light")
 	_menu.add_item(&"controls", "CONTROLS", false, &"palm")

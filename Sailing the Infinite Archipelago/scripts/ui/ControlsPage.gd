@@ -33,14 +33,36 @@ const RIGHT := [
 ]
 
 
+## The same page on a phone: the buttons on the glass, named as they look.
+const TOUCH_LEFT := [
+	["Sailing", [
+		[["Left", "Right"], "Hold to steer"],
+		[["Sail"], "Up hoists, down lowers"],
+		[["Moor"], "Shows near a dock; tap to tie up"],
+	], "Lowering past furled backs you up. The sails trim themselves."],
+	["Engine", [
+		[["+", "-"], "One notch ahead / astern"],
+	], "Five notches: astern, stop, slow, half and full."],
+]
+const TOUCH_RIGHT := [
+	["Camera", [
+		[["Drag"], "Look around"],
+	], "Drag anywhere off the buttons. Look speed is in Settings."],
+	["Interface", [
+		[["Pause"], "Top right corner"],
+		[["Tap"], "Choose in a menu"],
+	], "Hold your phone sideways. Interface size is in Settings."],
+]
+
+
 func _init() -> void:
 	heading = "CONTROLS"
 
 
 func _build_body() -> void:
 	var columns := CozyHUD.make_hbox(64)
-	columns.add_child(_column(LEFT))
-	columns.add_child(_column(RIGHT))
+	columns.add_child(_column(TOUCH_LEFT if GameSettings.touch else LEFT))
+	columns.add_child(_column(TOUCH_RIGHT if GameSettings.touch else RIGHT))
 	body.add_child(columns)
 
 
@@ -66,7 +88,8 @@ func _column(groups: Array) -> VBoxContainer:
 			var line := CozyHUD.make_hbox(6)
 			row.add_child(line)
 			var keys := CozyHUD.make_hbox(5)
-			keys.custom_minimum_size.x = KEY_COLUMN
+			# The touch names (Left, Right) are words, not single keys: a wider column.
+			keys.custom_minimum_size.x = KEY_COLUMN + (34.0 if GameSettings.touch else 0.0)
 			for key: String in entry[0]:
 				keys.add_child(_key(key))
 			line.add_child(keys)

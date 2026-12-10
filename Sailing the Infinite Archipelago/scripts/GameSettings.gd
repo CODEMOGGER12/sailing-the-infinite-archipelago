@@ -15,6 +15,11 @@ static var interface_scale := 1.0
 static var look_speed := 1.0
 static var invert_look_y := false
 static var fullscreen := false
+## A phone or tablet: on-screen controls replace the keyboard hints. In a
+## browser, ?touch=1 or ?touch=0 on the link forces it either way.
+static var touch := false
+## A phone's screen is small: the interface starts a size up there.
+const TOUCH_SCALE := 1.2
 
 static var _loaded := false
 
@@ -24,6 +29,9 @@ static func ensure_loaded() -> void:
 		return
 	_loaded = true
 	_add_menu_keys()
+	touch = _detect_touch()
+	if touch:
+		interface_scale = TOUCH_SCALE
 	var cfg := ConfigFile.new()
 	if cfg.load(PATH) != OK:
 		return
@@ -51,6 +59,19 @@ static func _add_menu_keys() -> void:
 		ev.physical_keycode = pair[1]
 		if InputMap.has_action(pair[0]) and not InputMap.action_has_event(pair[0], ev):
 			InputMap.action_add_event(pair[0], ev)
+
+
+static func _detect_touch() -> bool:
+	var on := DisplayServer.is_touchscreen_available()
+	if OS.has_feature("web"):
+		var query := str(JavaScriptBridge.eval("window.location.search", true))
+		if query.contains("touch=1"):
+			on = true
+		elif query.contains("touch=0"):
+			on = false
+	if OS.get_cmdline_user_args().has("--touch"):
+		on = true
+	return on
 
 
 ## Pushes the display settings to the window.
