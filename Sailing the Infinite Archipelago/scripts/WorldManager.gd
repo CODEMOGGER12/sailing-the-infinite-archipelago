@@ -104,9 +104,6 @@ func _ready() -> void:
 		var c: Array = entry["cell"]
 		_discovered[Vector2i(int(c[0]), int(c[1]))] = true
 	_player = get_tree().get_first_node_in_group("player_ship") as Node3D
-	# The letter's five stops stand on a route fixed for the voyage.
-	Story.ensure_route(self)
-	add_child(StoryKeeper.new())
 	# Prop meshes are shared by every island; build them once on the main thread.
 	for kind in ProceduralMeshBuilder.PROP_KINDS:
 		ProceduralMeshBuilder.prop_mesh(kind)
@@ -181,34 +178,22 @@ func terrain_height_at(world_pos: Vector3) -> float:
 	return island.height_at(world_pos) if island else -INF
 
 
-## The nearest berth on a massive island's quays and landings, or a story
-## stop's quay, within `reach` of a world position: {name, position (at sea
-## level), yaw} or {} if none.
+## The nearest berth on a massive island's quays and landings within `reach` of
+## a world position: {name, position (at sea level), yaw} or {} if none.
 func nearest_berth(world_pos: Vector3, reach: float) -> Dictionary:
-	var holders: Array[IslandGenerator] = []
-	if _massive and _massive.is_generated:
-		holders.append(_massive)
-	for stop in Story.COUNT:
-		var island := story_island(stop)
-		if island and island.is_generated:
-			holders.append(island)
+	if _massive == null or not _massive.is_generated:
+		return {}
 	var best := {}
 	var best_d := reach
-	for island in holders:
-		for dock: Dictionary in island.docks:
-			for berth: Vector3 in dock["berths"]:
-				var at := island.to_global(berth)
-				at.y = 0.0
-				var d := Vector2(at.x - world_pos.x, at.z - world_pos.z).length()
-				if d < best_d:
-					best_d = d
-					best = {"name": dock["name"], "position": at, "yaw": float(dock["yaw"]) + island.rotation.y}
+	for dock: Dictionary in _massive.docks:
+		for berth: Vector3 in dock["berths"]:
+			var at := _massive.to_global(berth)
+			at.y = 0.0
+			var d := Vector2(at.x - world_pos.x, at.z - world_pos.z).length()
+			if d < best_d:
+				best_d = d
+				best = {"name": dock["name"], "position": at, "yaw": float(dock["yaw"]) + _massive.rotation.y}
 	return best
-
-
-## A story stop's island, if it is loaded.
-func story_island(stop: int) -> IslandGenerator:
-	return _cells.get(Story.cell_of(stop)) as IslandGenerator
 
 
 func discovered_count() -> int:
@@ -223,17 +208,8 @@ func save_voyage() -> void:
 
 
 ## What a cell holds, without loading it. Empty Dictionary = open water (or
-## part of a big island that belongs to its centre cell). A story stop's cell
-## holds that stop's island, whatever the sea would have put there.
+## part of a big island that belongs to its centre cell).
 func plan_cell(cell: Vector2i) -> Dictionary:
-	var stop := Story.stop_at(cell)
-	if stop >= 0:
-		return Story.plan(stop, chunk_size)
-	return plan_cell_raw(cell)
-
-
-## What the sea itself puts in a cell, story aside.
-func plan_cell_raw(cell: Vector2i) -> Dictionary:
 	var massive := massive_plan_for(cell)
 	if not massive.is_empty() and _in_run(cell, massive["corner"], MASSIVE_RUN):
 		return massive if cell == massive["centre"] else {}
@@ -422,8 +398,6 @@ func _spawn_from_queue() -> void:
 		island.name = "Island_%d_%d" % [cell.x, cell.y]
 		island.configure(plan["seed"], plan["radius"], plan["peak"], plan.get("great", false), plan.get("massive", false))
 		island.position = plan["position"]
-		island.story = plan.get("story", -1)
-		island.story_facing = plan.get("facing", Vector2.ZERO)
 		island.discovered = _discovered.has(cell)
 		island.generated.connect(_on_island_generated.bind(island))
 		_cells[cell] = island
@@ -460,9 +434,6 @@ func _check_discoveries() -> void:
 			VoyageLog.record_discovery(cell, island)
 			save_voyage()
 			island_discovered.emit(island)
-			# The stop being sailed for is announced by its own story card instead.
-			if island.story >= 0 and island.story == Story.stage():
-				continue
 			var from_home := GameSettings.format_distance(Vector2(island.position.x, island.position.z).length())
 			var kind := "Massive island" if island.massive else ("Great island" if island.great else "New island")
 			get_tree().call_group("cozy_hud", "announce_discovery", island.island_name,

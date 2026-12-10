@@ -19,9 +19,6 @@ const BORDER_GAP := 6.0     # between the two lines, where the scale is drawn
 const SCALE_STEP := 46.0
 
 var heading := ""
-## What the waterline item at the foot says, and its caption.
-var back_text := "BACK"
-var back_detail := "Esc also goes back"
 ## The centred column a subclass fills.
 var body: VBoxContainer
 
@@ -72,7 +69,7 @@ func _ready() -> void:
 	_back = HorizonMenu.new()
 	_back.line_span = 0.3
 	col.add_child(_back)
-	_back.add_item(&"back", back_text).detail = back_detail
+	_back.add_item(&"back", "BACK").detail = "Esc also goes back"
 	_back.chosen.connect(func(_id: StringName) -> void: close())
 	_back.set_interactive(false)
 	# Room under the waterline for the BACK caption.

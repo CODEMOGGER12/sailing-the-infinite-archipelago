@@ -18,10 +18,6 @@ const LEFT := [
 		[["R"], "One notch ahead"],
 		[["F"], "One notch astern"],
 	], "Five notches: astern, stop, slow, half and full."],
-	["Along the way", [
-		[["B"], "Sound the horn"],
-		[["G"], "Water the seedling"],
-	], "Space also hails a boat you've come alongside."],
 ]
 const RIGHT := [
 	["Camera", [

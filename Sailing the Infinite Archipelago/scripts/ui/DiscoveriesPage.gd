@@ -72,11 +72,6 @@ func _refresh() -> void:
 		"%s sailed" % GameSettings.format_distance(sailed)]
 	if at_sea >= 60.0:
 		parts.append("%s at sea" % GameSettings.format_duration(at_sea))
-	var stage := Story.stage()
-	if stage >= Story.DONE:
-		parts.append("the letter " + ("delivered" if Story.flag("given") else "kept"))
-	else:
-		parts.append("the letter's next stop: %s" % Story.STOPS[stage]["name"])
 	_summary.text = "  ·  ".join(parts)
 
 	# The chart takes whatever room the page has beside the list.
@@ -89,13 +84,7 @@ func _refresh() -> void:
 
 	var boat := ship.global_position if ship else VoyageLog.ship_position
 	var yaw := ship.global_rotation.y if ship else VoyageLog.ship_yaw
-	var world := get_tree().get_first_node_in_group("world") as WorldManager
-	var chunk := world.chunk_size if world else 260.0
-	var stops := []
-	for i in mini(stage + 1, Story.COUNT):
-		var at := Story.position_of(i, chunk)
-		stops.append([Vector2(at.x, at.z), Story.STOPS[i]["name"], i == stage])
-	_chart.set_voyage(VoyageLog.discoveries, VoyageLog.track, Vector2(boat.x, boat.z), yaw, stops)
+	_chart.set_voyage(VoyageLog.discoveries, VoyageLog.track, Vector2(boat.x, boat.z), yaw)
 	_build_list()
 	_link_focus()
 
@@ -178,8 +167,6 @@ class Chart extends Control:
 	var _track := PackedVector2Array()
 	var _boat := Vector2.ZERO
 	var _boat_yaw := 0.0
-	## The letter's stops known so far: [[position, name, is_next], ...].
-	var _stops: Array = []
 	var _centre := Vector2.ZERO:
 		set(v):
 			_centre = v
@@ -197,10 +184,8 @@ class Chart extends Control:
 			if not _dragging:
 				hot = -1)
 
-	func set_voyage(entries: Array[Dictionary], track: PackedVector2Array, boat: Vector2, yaw: float,
-			stops: Array = []) -> void:
+	func set_voyage(entries: Array[Dictionary], track: PackedVector2Array, boat: Vector2, yaw: float) -> void:
 		_entries = entries
-		_stops = stops
 		_coasts.clear()
 		_reach.clear()
 		for entry in entries:
@@ -223,8 +208,6 @@ class Chart extends Control:
 		var bounds := Rect2(Vector2.ZERO, Vector2.ZERO).expand(_boat)
 		for p in _track:
 			bounds = bounds.expand(p)
-		for stop: Array in _stops:
-			bounds = bounds.expand(stop[0])
 		for coast in _coasts:
 			for p in coast:
 				bounds = bounds.expand(p)
@@ -361,20 +344,6 @@ class Chart extends Control:
 		draw_line(home + Vector2(0.0, -8.0), home + Vector2(0.0, 8.0), Color(ink, 0.7), 1.0, true)
 		var home_w := font.get_string_size("Home", HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		draw_string(font, home + Vector2(-12.0 - home_w, 4.0), "Home", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(ink, 0.6))
-
-		# The letter's stops: ink diamonds where it has been, an Ember ring round the next.
-		for stop: Array in _stops:
-			var at := to_screen(stop[0])
-			var next: bool = stop[2]
-			var colour := CozyHUD.EMBER if next else Color(ink, 0.75)
-			if next:
-				draw_arc(at, 9.0, 0.0, TAU, 28, colour, 1.6, true)
-				draw_arc(at, 13.5, 0.0, TAU, 32, Color(colour, 0.35), 1.0, true)
-			draw_colored_polygon(PackedVector2Array([at + Vector2(0.0, -4.5), at + Vector2(4.5, 0.0),
-				at + Vector2(0.0, 4.5), at + Vector2(-4.5, 0.0)]), colour)
-			var label: String = stop[1]
-			draw_string(font, at + Vector2(16.0, 4.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
-				colour if next else Color(ink, 0.6))
 
 		# The boat, pointing the way it lies.
 		var b := to_screen(_boat)

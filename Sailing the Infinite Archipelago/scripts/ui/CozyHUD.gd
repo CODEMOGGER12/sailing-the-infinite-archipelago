@@ -66,8 +66,6 @@ const HINT_ROWS := [
 	[["T"], "Auto-trim"],
 	[["R", "F"], "Engine ahead / astern"],
 	[["Space"], "Moor / cast off"],
-	[["B"], "Sound the horn"],
-	[["G"], "Water the seedling"],
 	[["Drag"], "Look around"],
 	[["H"], "Hide controls"],
 	[["Esc"], "Pause"],
@@ -130,7 +128,6 @@ func _process(delta: float) -> void:
 	_dial.wind_target = WindManager.angle
 	_dial.strength = WindManager.strength
 	_dial.boom = _ship.boom_angle
-	_aim_goal(delta)
 	_set_text(_wind_label, "%s from %s" % [WindManager.get_strength_name().to_lower(), WindManager.get_from_cardinal()])
 
 	_shown_kmh = lerpf(_shown_kmh, _ship.get_speed_kmh(), 1.0 - exp(-6.0 * delta))
@@ -286,20 +283,6 @@ func _point_of_sail_colour(pos: String) -> Color:
 
 
 ## [text, colour] for the line under the speed readout.
-## Points the compass's goal marker at the letter's next stop (StoryKeeper.goal),
-## fading it out once the boat is there or the voyage is over.
-func _aim_goal(delta: float) -> void:
-	var keeper := get_tree().get_first_node_in_group("story_keeper") as StoryKeeper
-	var goal := keeper.goal() if keeper else {}
-	var show := 0.0
-	if not goal.is_empty():
-		var at: Vector3 = goal["position"]
-		var d := Vector2(at.x - _ship.global_position.x, at.z - _ship.global_position.z)
-		_dial.goal_bearing = atan2(d.x, -d.y)
-		show = smoothstep(40.0, 110.0, d.length())
-	_dial.goal_alpha = lerpf(_dial.goal_alpha, show, 1.0 - exp(-3.0 * delta))
-
-
 func _trim_hint_for_ship() -> Array:
 	var motoring := _ship.engine_rpm > 0.05
 	if _ship.moored:
@@ -308,10 +291,6 @@ func _trim_hint_for_ship() -> Array:
 		if _ship.can_moor():
 			return ["Space · moor at %s" % _ship.berth_near["name"], AMBER_SOFT]
 		return ["Slow down to moor at %s" % _ship.berth_near["name"], MUTED]
-	var keeper := get_tree().get_first_node_in_group("story_keeper") as StoryKeeper
-	var story := keeper.hint() if keeper else []
-	if not story.is_empty():
-		return story
 	if _ship.speed < -0.3:
 		return ["Going astern · W stops, A / D swing the stern", CORAL]
 	if _ship.sail_level == ShipController.SailLevel.FURLED:
@@ -1029,9 +1008,6 @@ class WindDial extends Control:
 	var wind_target := 0.0
 	var strength := 0.5
 	var boom := 0.0
-	## The letter's next stop: a bearing (clockwise from north) and how much it shows.
-	var goal_bearing := 0.0
-	var goal_alpha := 0.0
 	var _heading := 0.0
 	var _heading_vel := 0.0
 	var _wind := 0.0
@@ -1103,19 +1079,6 @@ class WindDial extends Control:
 			# Letters step aside (fade) when the wind arrow passes over them.
 			colour.a *= lerpf(0.12, 1.0, smoothstep(0.18, 0.42, absf(angle_difference(bearing, from))))
 			draw_string(font, p + Vector2(-w * 0.5, baseline), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
-
-		# The letter's next stop: a sea-glass diamond riding the rim.
-		if goal_alpha > 0.02:
-			var gd := _dir(goal_bearing - _heading)
-			var gp := c + gd * (r - 3.0 * k)
-			var gs := 6.0 * k + 1.0
-			var gperp := Vector2(-gd.y, gd.x)
-			var diamond := PackedVector2Array([gp + gd * gs, gp + gperp * gs * 0.62, gp - gd * gs, gp - gperp * gs * 0.62])
-			draw_colored_polygon(diamond, Color(CozyHUD.INK_SOLID, 0.7 * goal_alpha))
-			var inner := PackedVector2Array()
-			for q in diamond:
-				inner.append(gp + (q - gp) * 0.68)
-			draw_colored_polygon(inner, Color(CozyHUD.SEA, goal_alpha))
 
 		# Bow marker at the top of the ring.
 		draw_colored_polygon(PackedVector2Array([
