@@ -41,7 +41,11 @@ const INK_TEXT := Color(0.165, 0.114, 0.094, 0.92)
 const INK_FAINT := Color(0.165, 0.114, 0.094, 0.62)
 const EMBER := Color("9c4022")
 
-const FONT_NAMES: PackedStringArray = ["Avenir Next", "Nunito", "Segoe UI", "Helvetica Neue", "Arial"]
+## All lettering is Marcellus, the face of the title and ANCHORED, bundled so the
+## game reads the same on the web (where system fonts can't be reached) as on the
+## desktop. Nunito Sans (SIL OFL 1.1, licence beside the file) stands behind it for
+## any glyph Marcellus lacks (arrows, symbols).
+const UI_FONT_PATH := "res://Sailing the Infinite Archipelago/assets/fonts/NunitoSans-Variable.ttf"
 ## Marcellus (SIL OFL 1.1, licence beside the file): a flared titling face in the
 ## spirit of engraved chart lettering, bundled so the title reads the same everywhere.
 const DISPLAY_FONT_PATH := "res://Sailing the Infinite Archipelago/assets/fonts/Marcellus-Regular.ttf"
@@ -759,15 +763,11 @@ static func _set_text(label: Label, text: String) -> void:
 
 static func build_theme() -> Theme:
 	var t := Theme.new()
-	var regular := _system_font(500)
-	var strong := _system_font(600)
-	var heavy := _system_font(700)
-	var tracked := FontVariation.new()
-	tracked.base_font = strong
-	tracked.spacing_glyph = 2
-	var numerals := FontVariation.new()
-	numerals.base_font = heavy
-	numerals.opentype_features = {TextServerManager.get_primary_interface().name_to_tag("tnum"): 1}
+	var regular := _ui_font(500)
+	var strong := _ui_font(600)
+	var heavy := _ui_font(700)
+	var tracked := _ui_font(600, 2)
+	var numerals := _ui_font(700, 0, {TextServerManager.get_primary_interface().name_to_tag("tnum"): 1})
 
 	t.default_font = regular
 	t.default_font_size = 15
@@ -876,22 +876,19 @@ static func build_theme() -> Theme:
 ## Title and pause screens: ink lettering straight onto the sea haze, no panels.
 static func _add_menu_styles(t: Theme, strong: Font, numerals: Font) -> void:
 	var display := load(DISPLAY_FONT_PATH) as FontFile
-	# Anything outside Marcellus' Latin set falls through to the UI face.
-	display.fallbacks = [strong]
+	# Anything outside Marcellus' Latin set falls through to Nunito Sans (set in _ui_font).
 	var display_tracked := FontVariation.new()
 	display_tracked.base_font = display
 	display_tracked.spacing_glyph = 2
 	var lead := FontVariation.new()
 	lead.base_font = display
 	lead.spacing_glyph = 9
-	var item := FontVariation.new()
-	item.base_font = strong
-	item.spacing_glyph = 3
+	var item := _ui_font(600, 3)
 
 	_variation(t, &"DisplayTitle", &"Label", display_tracked, 60, INK_TEXT)
 	_variation(t, &"DisplayLead", &"Label", lead, 18, INK_FAINT)
-	_variation(t, &"MenuLine", &"Label", _system_font(500), 15, INK_FAINT)
-	_variation(t, &"MenuFoot", &"Label", _system_font(500), 13, Color(INK_TEXT, 0.6))
+	_variation(t, &"MenuLine", &"Label", _ui_font(500), 15, INK_FAINT)
+	_variation(t, &"MenuFoot", &"Label", _ui_font(500), 13, Color(INK_TEXT, 0.6))
 
 	t.set_type_variation(&"MenuKey", &"PanelContainer")
 	var key_cap := _flat(Color(HAZE, 0.35), 5, Vector4(6, 1, 6, 2), Color(INK_TEXT, 0.4), 0)
@@ -926,8 +923,8 @@ static func _add_menu_styles(t: Theme, strong: Font, numerals: Font) -> void:
 	page_title.base_font = display
 	page_title.spacing_glyph = 5
 	_variation(t, &"PageTitle", &"Label", page_title, 40, INK_TEXT)
-	_variation(t, &"PageRow", &"Label", _system_font(500), 16, INK_TEXT)
-	_variation(t, &"PageNote", &"Label", _system_font(500), 13, INK_FAINT)
+	_variation(t, &"PageRow", &"Label", _ui_font(500), 16, INK_TEXT)
+	_variation(t, &"PageNote", &"Label", _ui_font(500), 13, INK_FAINT)
 	_variation(t, &"PageValue", &"Label", numerals, 15, EMBER)
 	_variation(t, &"PageValueOff", &"Label", numerals, 15, INK_FAINT)
 	_variation(t, &"PageGroup", &"Label", item, 11, INK_FAINT)
@@ -970,13 +967,30 @@ static func _variation(t: Theme, type_name: StringName, base: StringName, font: 
 	t.set_color(&"font_color", type_name, colour)
 
 
-static func _system_font(weight: int) -> SystemFont:
-	var f := SystemFont.new()
-	f.font_names = FONT_NAMES
-	f.font_weight = weight
-	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	f.hinting = TextServer.HINTING_LIGHT
-	f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+static var _ui_file: FontFile
+
+## The UI face: Marcellus at a weight, with optional letter spacing and OpenType
+## features. Marcellus has one weight, so heavier styles thicken its strokes a little
+## (500 is the base, 600 and 700 step up). Each style is built straight on the file,
+## so weight, spacing and features never depend on one variation wrapping another.
+static func _ui_font(weight: int, spacing := 0, features := {}) -> FontVariation:
+	if _ui_file == null:
+		var fallback := load(UI_FONT_PATH) as FontFile
+		var fallback_weight := FontVariation.new()
+		fallback_weight.base_font = fallback
+		fallback_weight.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 600}
+		_ui_file = load(DISPLAY_FONT_PATH) as FontFile
+		_ui_file.fallbacks = [fallback_weight]
+		for f: FontFile in [_ui_file, fallback]:
+			f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+			f.hinting = TextServer.HINTING_LIGHT
+			f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+	var f := FontVariation.new()
+	f.base_font = _ui_file
+	f.variation_embolden = clampf((weight - 500) / 100.0 * 0.28 + 0.12, 0.0, 1.0)
+	f.spacing_glyph = spacing
+	if not features.is_empty():
+		f.opentype_features = features
 	return f
 
 
